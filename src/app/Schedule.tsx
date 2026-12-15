@@ -1,0 +1,344 @@
+import { useEffect, useState } from "react";
+import { Clock, Bell, BellOff, X } from "lucide-react";
+import { api } from "../ipc";
+import type { Day, Memo, Slot } from "../model";
+import { Resizer, useWidth } from "./Resizer";
+/** 30분 한 칸의 높이(px). 시간표에서 Ctrl+휠로 바꾼다. */
+const rowOf = (grid: Element) =>
+  parseFloat(getComputedStyle(grid).getPropertyValue("--row")) || 28;
+export const hh = (min: number) =>
+  String(Math.floor(min / 60)).padStart(2, "0") +
+  ":" +
+  String(min % 60).padStart(2, "0");
+const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+/** 메모 첫 줄에서 Markdown 기호(#, - [ ], 1. 등)를 뺀 일정 제목. */
+export function titleOf(md: string) {
+  const line = md.split("\n").find((l) => l.trim()) ?? "";
+  return line
+    .trim()
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s*/, "")
+    .replace(/^([-*+]|\d+\.)\s+/, "")
+    .replace(/^\[[ xX]\]\s*/, "")
+    .replace(/[*_~`]/g, "")
+    .slice(0, 80);
+}
+/** 겹치는 일정은 나란히 놓는다: 일정마다 [몇 번째 줄, 그 묶음의 줄 수]. */
+export function lanes(rows: { id: string; start: string; end: string }[]) {
+  const sorted = [...rows].sort(
+    (a, b) => minutes(a.start) - minutes(b.start) || minutes(b.end) - minutes(a.end),
+  );
+  const out = new Map<string, [number, number]>();
+  let group: { id: string; lane: number }[] = [],
+    ends: number[] = [],
+    groupEnd = -1;
+  const close = () => {
+    const n = Math.max(1, ends.length);
+    for (const g of group) out.set(g.id, [g.lane, n]);
+    group = [];
+    ends = [];
+  };
+  for (const r of sorted) {
+    const a = minutes(r.start),
+      z = minutes(r.end);
+    if (a >= groupEnd) close();
+    let lane = ends.findIndex((e) => e <= a);
+    if (lane < 0) lane = ends.push(z) - 1;
+    else ends[lane] = z;
+    group.push({ id: r.id, lane });
+    groupEnd = Math.max(a >= groupEnd ? z : groupEnd, z);
+  }
+  close();
+  return out;
+}
+export function dropTime(x: number, y: number, memo?: Memo) {
+  const grid = document.querySelector<HTMLElement>(".hours");
+  if (!grid) return false;
+  const r = grid.getBoundingClientRect();
+  const active =
+    x >= r.left &&
+    x < r.right &&
+    y >= Math.max(104, r.top) &&
+    y < Math.min(innerHeight - 80, r.bottom);
+  const index = Math.floor((y - r.top) / rowOf(grid));
+  grid.querySelectorAll(".over").forEach((n) => n.classList.remove("over"));
+  if (!active) return false;
+  if (!memo) grid.querySelectorAll(".tick")[index]?.classList.add("over");
+  else
+    grid.dispatchEvent(new CustomEvent("addslot", { detail: { index, memo } }));
+  return true;
+}
+export function Schedule({
+  day,
+  focus,
+  start = 7,
+  end = 19,
+}: {
+  day: Day;
+  focus: (id: string) => void;
+  start?: number;
+  end?: number;
+}) {
+  const [open, toggle] = useState(innerWidth >= 720);
+  const [tomorrow, tab] = useState(false);
+  const [slots, set] = useState<Slot[]>([]);
+  const [now, clock] = useState(new Date());
+  const [edit, input] = useState("");
+  const width = useWidth("schedule", 224, 180, 480);
+  const [row, setRow] = useState(() => {
+    const n = Number(localStorage.getItem("row:schedule"));
+    return n >= 20 && n <= 64 ? n : 28;
+  });
+  const [ghost, setGhost] = useState<[number, number] | null>(null);
+  function grow(n: number) {
+    const v = Math.min(64, Math.max(20, Math.round(n)));
+    setRow(v);
+    localStorage.setItem("row:schedule", String(v));
+  }
+  const date = new Date(day.today + "T12:00Z");
+  date.setUTCDate(date.getUTCDate() + Number(tomorrow));
+  const d = date.toISOString().slice(0, 10);
+  const lo = start * 60,
+    hi = end * 60;
+  function save(rows: Slot[]) {
+    set(rows);
+    api.slots(d, rows);
+  }
+  function change(id: string, patch: Partial<Slot>, write = true) {
+    const rows = slots.map((b) => (b.id === id ? { ...b, ...patch } : b));
+    if (write) save(rows);
+    else set(rows);
+  }
+  function remove(id: string) {
+    save(slots.filter((b) => b.id !== id));
+  }
+  function add(index: number, m?: Memo, until = index) {
+    const t = lo + index * 30;
+    const b: Slot = {
+      id: crypto.randomUUID(),
+      start: hh(t),
+      end: hh(lo + (Math.max(index, until) + 1) * 30),
+      title: m ? titleOf(m.md) : "",
+      memo: m?.id ?? null,
+      alert: true,
+    };
+    save([...slots, b]);
+    if (!m) input(b.id);
+  }
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      api.slots(d).then((v) => {
+        if (active) set(v);
+      });
+    load();
+    const off = api.on("slots_changed", load);
+    return () => {
+      active = false;
+      off.then((f) => f());
+    };
+  }, [d]);
+  useEffect(() => {
+    const p = api.on<number>("clock", (n) => clock(new Date(n * 1000)));
+    const resize = () => {
+      if (innerWidth < 720) toggle(false);
+    };
+    addEventListener("resize", resize);
+    return () => {
+      p.then((f) => f());
+      removeEventListener("resize", resize);
+    };
+  }, []);
+  useEffect(() => {
+    const grid = document.querySelector(".hours");
+    const drop = (e: Event) => {
+      const { index, memo } = (e as CustomEvent).detail;
+      add(index, memo);
+    };
+    grid?.addEventListener("addslot", drop);
+    return () => grid?.removeEventListener("addslot", drop);
+  });
+  function drag(e: React.PointerEvent<HTMLDivElement>, b: Slot) {
+    if ((e.target as Element).closest("button,input")) return;
+    const y = e.clientY,
+      el = e.currentTarget;
+    const size = (e.target as Element).matches("i");
+    const a = minutes(b.start),
+      z = minutes(b.end);
+    el.setPointerCapture(e.pointerId);
+    const move = (p: PointerEvent) => {
+      const dy = Math.round((p.clientY - y) / row) * 30;
+      const t = Math.max(lo - a, Math.min(hi - z, dy));
+      return size
+        ? { end: hh(Math.min(hi, Math.max(a + 30, z + dy))) }
+        : { start: hh(a + t), end: hh(z + t) };
+    };
+    el.onpointermove = (p) => change(b.id, move(p), false);
+    el.onpointerup = (p) => {
+      el.onpointermove = null;
+      if (Math.abs(p.clientY - y) < 4) {
+        if (b.memo) focus(b.memo);
+        else input(b.id);
+      } else change(b.id, { ...move(p), fired: false, snooze: null });
+    };
+  }
+  /** 빈 칸을 누른 채 위아래로 끌면 그 길이만큼 일정을 만든다. 그냥 누르기만 하면 아무 일도 없다(더블클릭은 30분 일정). */
+  function sweep(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button || !(e.target as Element).classList.contains("tick")) return;
+    const grid = e.currentTarget;
+    const top = grid.getBoundingClientRect().top;
+    const count = (hi - lo) / 30;
+    const at = (y: number) =>
+      Math.min(count - 1, Math.max(0, Math.floor((y - top) / row)));
+    const a = at(e.clientY);
+    let b = a,
+      moved = false;
+    if (e.isTrusted) grid.setPointerCapture(e.pointerId);
+    grid.onpointermove = (p) => {
+      const n = at(p.clientY);
+      if (n === b && !moved) return;
+      moved = true;
+      b = n;
+      setGhost([Math.min(a, b), Math.max(a, b)]);
+    };
+    grid.onpointerup = () => {
+      grid.onpointermove = grid.onpointerup = null;
+      setGhost(null);
+      if (moved) add(Math.min(a, b), undefined, Math.max(a, b));
+    };
+  }
+  const current = now.getHours() * 60 + now.getMinutes();
+  return (
+    <aside
+      className={"panel schedule ui-small " + (open ? "" : "mini")}
+      style={
+        open
+          ? ({ width: width.width, "--row": row + "px" } as React.CSSProperties)
+          : undefined
+      }
+      onWheel={(e) => {
+        if (!open || !e.ctrlKey) return;
+        e.stopPropagation();
+        grow(row - Math.sign(e.deltaY) * 4);
+      }}
+    >
+      {open && <Resizer side="left" width={width} />}
+      <div className="row">
+        <button aria-label="시간표" onClick={() => toggle(!open)}>
+          <Clock />
+        </button>
+        {open && (
+          <>
+            <button aria-pressed={!tomorrow} onClick={() => tab(false)}>
+              오늘
+            </button>
+            <button aria-pressed={tomorrow} onClick={() => tab(true)}>
+              내일
+            </button>
+          </>
+        )}
+      </div>
+      {open && (
+        <div className="hours" onPointerDown={sweep}>
+          {Array.from({ length: (hi - lo) / 30 }, (_, i) => (
+            <div key={i} className="tick" onDoubleClick={() => add(i)}>
+              {i % 2 ? "" : hh(lo + i * 30)}
+            </div>
+          ))}
+          {(() => {
+            const lane = lanes(slots);
+            return slots.map((b) => {
+            const m = day.memos.find((m) => m.id === b.memo);
+            const color = m?.color ?? "blue";
+            const a = minutes(b.start),
+              z = minutes(b.end);
+            if (z <= lo || a >= hi) return null;
+            const [n, of] = lane.get(b.id) ?? [0, 1];
+            return (
+              <div
+                key={b.id}
+                data-slot={b.id}
+                tabIndex={0}
+                className="slot ui-label"
+                onPointerDown={(e) => drag(e, b)}
+                onKeyDown={(e) => {
+                  if (
+                    edit !== b.id &&
+                    (e.key === "Delete" || e.key === "Backspace")
+                  ) {
+                    e.stopPropagation();
+                    remove(b.id);
+                  }
+                }}
+                style={{
+                  left: "calc(50px + (100% - 50px) * " + n / of + ")",
+                  right: "auto",
+                  width: "calc((100% - 50px) / " + of + " - 2px)",
+                  background: "var(--memo-" + color + ")",
+                  color: "var(--memo-" + color + "-ink)",
+                  top: ((Math.max(a, lo) - lo) * row) / 30,
+                  height: ((Math.min(z, hi) - Math.max(a, lo)) * row) / 30,
+                }}
+              >
+                {edit === b.id ? (
+                  <input
+                    autoFocus
+                    value={b.title}
+                    onBlur={() => {
+                      input("");
+                      // 제목 없이 끝낸 일정은 남기지 않는다.
+                      if (!b.title.trim()) remove(b.id);
+                      else save(slots);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                    onChange={(e) => change(b.id, { title: e.target.value })}
+                  />
+                ) : (
+                  <span>
+                    {b.title}
+                    {z - a > 30 && (
+                      <small>
+                        <br />
+                        {b.start} – {b.end}
+                      </small>
+                    )}
+                  </span>
+                )}
+                <button
+                  aria-label="일정 알림"
+                  onClick={() => change(b.id, { alert: !b.alert })}
+                >
+                  {b.alert ? <Bell /> : <BellOff />}
+                </button>
+                <button
+                  className="remove"
+                  aria-label="일정 지우기"
+                  onClick={() => remove(b.id)}
+                >
+                  <X />
+                </button>
+                <i />
+              </div>
+            );
+          });
+          })()}
+          {ghost && (
+            <div
+              className="slot ghost ui-label"
+              style={{ top: ghost[0] * row, height: (ghost[1] - ghost[0] + 1) * row }}
+            >
+              <span>
+                {hh(lo + ghost[0] * 30)} – {hh(lo + (ghost[1] + 1) * 30)}
+              </span>
+            </div>
+          )}
+          {!tomorrow && current >= lo && current < hi && (
+            <div className="now" style={{ top: ((current - lo) * row) / 30 }} />
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}

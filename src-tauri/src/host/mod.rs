@@ -1,0 +1,16 @@
+pub mod archive;
+pub mod clock;
+pub mod index;
+pub mod probe;
+pub mod store;
+pub mod titlebar;
+pub mod tray;
+#[cfg(feature = "qa")]
+#[path = "../../../tests/verify.rs"]
+pub mod verify;
+pub mod windows;
+
+pub mod ai;
+pub mod alarm;
+
+pub mod settings;

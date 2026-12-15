@@ -1,0 +1,68 @@
+import { useLayoutEffect, useState, useRef } from "react";
+import type Editor from "./Editor";
+import type { Memo } from "../model";
+import { api } from "../ipc";
+let ready: typeof Editor | undefined;
+let inputs = 0;
+const load = () => import("./Editor").then((m) => (ready = m.default));
+/** 입력칸 첫머리의 "[] " 또는 "[ ] "는 체크박스 줄로 바꾼다. */
+const todo = (s: string) => /^\[ ?\]\s/.test(s);
+export function first(s: string) {
+  return todo(s)
+    ? { type: "checkListItem", props: { checked: false }, content: s.replace(/^\[ ?\]\s/, "") }
+    : { type: "paragraph", content: s };
+}
+export function Entry({
+  memo,
+  start,
+  changed,
+}: {
+  memo: Memo;
+  start: number;
+  changed: (m: Memo) => void;
+}) {
+  const [Full, set] = useState(() => ready);
+  const [composing, compose] = useState(false);
+  const draft = useRef("");
+  const handedOff = useRef(false);
+  // 빈 문단 하나뿐일 때만 가벼운 입력칸으로 시작한다(할 일 메모는 바로 편집기).
+  const empty =
+    !memo.md &&
+    memo.blocks.length === 1 &&
+    (memo.blocks[0].type ?? "paragraph") === "paragraph" &&
+    !memo.blocks[0].content;
+  useLayoutEffect(() => {
+    let live = true;
+    if (!Full) {
+      if (empty) api.metric("input" + ++inputs, performance.now() - start);
+      load().then((Editor) => {
+        if (live) set(() => Editor);
+      });
+    }
+    return () => {
+      live = false;
+      if (!handedOff.current && draft.current) {
+        const blocks = [{ ...memo.blocks[0], ...first(draft.current) }];
+        const md = todo(draft.current) ? "- [ ] " + first(draft.current).content : draft.current;
+        changed({ ...memo, blocks, md });
+        void api.save(memo, blocks, md);
+      }
+    };
+  }, []);
+  if (Full && !composing) {
+    handedOff.current = true;
+    return (
+      <Full memo={memo} changed={changed} start={start} draft={draft.current} />
+    );
+  }
+  return empty ? (
+    <textarea
+      className="quick"
+      autoFocus
+      rows={1}
+      onCompositionStart={() => compose(true)}
+      onCompositionEnd={() => compose(false)}
+      onInput={(e) => (draft.current = e.currentTarget.value)}
+    />
+  ) : null;
+}

@@ -1,0 +1,21 @@
+{
+  "productName": "DeskBoard",
+  "identifier": "com.knowgyu.deskboard",
+  "build": { "frontendDist": "../dist", "beforeBuildCommand": "npm run build" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "../public/licenses/": "licenses/" },
+    "windows": {
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": { "installMode": "currentUser", "languages": ["Korean"] }
+    },
+    "icon": ["icons/icon.ico"]
+  }
+}

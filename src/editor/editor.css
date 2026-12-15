@@ -1,0 +1,63 @@
+.edit .bn-container {
+  --bn-colors-editor-background: transparent;
+  --bn-colors-editor-text: currentColor;
+  --bn-font-family: var(--font-sans);
+  --bn-colors-menu-background: var(--surface);
+  --bn-colors-menu-text: var(--ink);
+  --bn-colors-hovered-background: var(--surface-hover);
+  --bn-colors-selected-background: var(--accent);
+  --bn-colors-selected-text: var(--accent-ink);
+  --bn-colors-border: var(--hairline);
+  --bn-border-radius: var(--radius-control);
+}
+.edit .bn-editor {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+}
+.edit .bn-block-content {
+  font-size: 14px;
+  line-height: 22px;
+}
+.edit .bn-inline-content {
+  min-width: 0;
+}
+/* 편집 중 코드 블록도 판에서 볼 때(.memo-body pre)와 같은 모습으로 둔다. */
+.edit .bn-block-content[data-content-type="codeBlock"] {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: inherit;
+  border-radius: var(--radius-control);
+  margin: var(--space-1) 0;
+}
+.edit .bn-block-content[data-content-type="codeBlock"] > pre {
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+.edit .bn-block-content[data-content-type="codeBlock"] > div > select {
+  display: none;
+}
+.edit .bn-inline-content code {
+  font-family: var(--font-mono);
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+/* "/" 메뉴: 항목 높이가 52px로 고정이라 긴 한국어 이름이 줄바꿈되면 글자가 겹친다.
+   단축키 표시는 숨기고 이름·설명을 한 줄로 둔다. */
+.bn-mantine .bn-suggestion-menu {
+  min-width: 280px;
+}
+.bn-mantine .bn-suggestion-menu-item .bn-mt-suggestion-menu-item-section[data-position="right"] {
+  display: none;
+}
+.bn-mantine .bn-suggestion-menu-item .bn-mt-suggestion-menu-item-body {
+  min-width: 0;
+}
+.bn-mantine .bn-suggestion-menu-item .bn-mt-suggestion-menu-item-body > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -1,0 +1,132 @@
+/* DeskBoard — generated from tokens.json. Do not edit by hand. */
+
+:root, [data-theme="light"] {
+  --canvas: #e8edf3;
+  --canvas-dot: #c7d0dc;
+  --panel: rgba(250,251,253,0.78);
+  --panel-edge: rgba(255,255,255,0.9);
+  --surface: #ffffff;
+  --surface-sunken: #f1f4f8;
+  --surface-hover: #eef2f7;
+  --hairline: #d3dae4;
+  --ink: #1c2433;
+  --ink-muted: #556073;
+  --ink-faint: #8d98ab;
+  --accent: #2f6feb;
+  --accent-ink: #ffffff;
+  --accent-soft: #eaf1fe;
+  --accent-text: #2457c5;
+  --now: #e5484d;
+  --now-text: #c62f35;
+  --band: #1c2433;
+  --band-ink: #ffffff;
+  --band-spark: #ffd36b;
+  --event: #2f6feb;
+  --event-ink: #ffffff;
+  --memo-yellow: #fff6d6;
+  --memo-yellow-ink: #3d2f08;
+  --memo-green: #ddf3e8;
+  --memo-green-ink: #11402c;
+  --memo-pink: #fde4e4;
+  --memo-pink-ink: #4a1414;
+  --memo-purple: #e8e2fb;
+  --memo-purple-ink: #2a1e5c;
+  --memo-blue: #e0ecff;
+  --memo-blue-ink: #142c5c;
+  --memo-orange: #ffe8d6;
+  --memo-orange-ink: #4a2410;
+  --memo-gray: #eceef2;
+  --memo-gray-ink: #252b36;
+  --memo-white: #ffffff;
+  --memo-white-ink: #1c2433;
+  --memo-meta: rgba(28,36,51,0.70);
+  --scrim-idle: rgba(232,237,243,0.55);
+  --focus: var(--accent);
+  --shadow-memo: 0 1px 0 rgba(30,50,90,0.04), 0 8px 20px rgba(30,50,90,0.10);
+  --shadow-lift: 0 18px 40px rgba(30,50,90,0.22);
+  --shadow-panel: 0 8px 30px rgba(30,50,90,0.10);
+  --shadow-pop: 0 16px 40px rgba(30,50,90,0.18);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #121214;
+  --canvas-dot: #2a2a31;
+  --panel: rgba(28,28,32,0.86);
+  --panel-edge: rgba(255,255,255,0.07);
+  --surface: #1e1e23;
+  --surface-sunken: #17171a;
+  --surface-hover: #26262c;
+  --hairline: #2e2e35;
+  --ink: #e7e7ea;
+  --ink-muted: #a1a1ab;
+  --ink-faint: #5e5e68;
+  --accent: #d7f57a;
+  --accent-ink: #121214;
+  --accent-soft: rgba(215,245,122,0.14);
+  --accent-text: #d7f57a;
+  --now: #ff6b6b;
+  --now-text: #ff8a8a;
+  --band: #2a2a31;
+  --band-ink: #f2f2f4;
+  --band-spark: #d7f57a;
+  --event: #22264a;
+  --event-ink: #c3ccff;
+  --memo-yellow: #2a2416;
+  --memo-yellow-ink: #f2e4be;
+  --memo-green: #16281f;
+  --memo-green-ink: #bfebd3;
+  --memo-pink: #2c1a1c;
+  --memo-pink-ink: #f5c9c9;
+  --memo-purple: #26233a;
+  --memo-purple-ink: #e2deff;
+  --memo-blue: #18223a;
+  --memo-blue-ink: #c6d6ff;
+  --memo-orange: #2e2018;
+  --memo-orange-ink: #f7d2b8;
+  --memo-gray: #24242a;
+  --memo-gray-ink: #e7e7ea;
+  --memo-white: #1e1e23;
+  --memo-white-ink: #e7e7ea;
+  --memo-meta: rgba(255,255,255,0.62);
+  --scrim-idle: rgba(18,18,20,0.62);
+  --focus: var(--accent);
+  --shadow-memo: 0 1px 0 rgba(0,0,0,0.3), 0 8px 20px rgba(0,0,0,0.35);
+  --shadow-lift: 0 20px 44px rgba(0,0,0,0.55);
+  --shadow-panel: 0 8px 30px rgba(0,0,0,0.40);
+  --shadow-pop: 0 16px 40px rgba(0,0,0,0.50);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 6px;
+  --radius-control: 10px;
+  --radius-memo: 16px;
+  --radius-panel: 18px;
+  --radius-pill: 999px;
+  --blur-panel: 24px;
+  --blur-idle: 14px;
+  --font-sans: Pretendard, "Pretendard Variable", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --dur-rollover: 900ms;
+  --ease-out: cubic-bezier(.2,.8,.2,1);
+  --ease-snap: cubic-bezier(.3,1.35,.5,1);
+  --grid-ratchet: 8px;
+  --snap-threshold: 8px;
+  --snap-gap: 24px;
+}
+@media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --dur-rollover: 0ms; } }
+.memo-title { font-family: var(--font-sans); font-size: 16px; line-height: 22px; font-weight: 600; }
+.memo-body { font-family: var(--font-sans); font-size: 14px; line-height: 22px; font-weight: 400; }
+.memo-meta { font-family: var(--font-sans); font-size: 11.5px; line-height: 16px; font-weight: 400; }
+.ui-title { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 600; }
+.ui-label { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 500; }
+.ui-body { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; }
+.ui-small { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.num { font-family: var(--font-mono); font-size: 11px; line-height: 14px; font-weight: 400; }

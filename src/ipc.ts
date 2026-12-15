@@ -1,0 +1,143 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { invoke, Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Block, Day, Layout, Memo, Point } from "./model";
+let drag = Promise.resolve();
+export type Calendar = {
+  days: { day: string; count: number; slots: number }[];
+  undo: boolean;
+  backups: string[];
+};
+export type Hit = { day: string; id: string; text: string };
+export type Prefs = {
+  root: string;
+  boundary: number;
+  idle: number;
+  start: number;
+  end: number;
+  theme: string;
+  startup: boolean;
+};
+export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
+export type AiConfig = {
+  kind: AiKind;
+  url: string;
+  model: string;
+  ok: boolean;
+  log: boolean;
+  has_key?: boolean;
+  where?: string;
+  found?: Record<string, boolean>;
+  default_model?: string;
+  ms?: number;
+  error?: string | null;
+};
+export type Tidy = {
+  action: "pin" | "remove_checked" | "merge" | "to_timetable";
+  ids: string[];
+  names?: string[];
+  reason: string;
+  title?: string;
+  start?: string;
+  end?: string;
+  status: "open" | "accepted" | "rejected";
+};
+export type Suggestions = {
+  day: string;
+  from: string;
+  closed: boolean;
+  ready: boolean;
+  items: Tidy[];
+} | null;
+export type Part = {
+  kind: "todo" | "schedule" | "contact" | "note";
+  title: string;
+  md: string;
+  start?: string;
+  end?: string;
+};
+export const api = {
+  ai: (value?: AiConfig, key?: string) =>
+    invoke<AiConfig>("ai_settings", { value, key }),
+  aiTest: () => invoke<AiConfig>("ai_test"),
+  suggestions: () => invoke<Suggestions>("ai_suggestions"),
+  tidy: (op: "apply" | "reject" | "undo" | "close", index?: number) =>
+    invoke<Suggestions>("ai_tidy", { op, index }),
+  split: (id: string) => invoke<Part[]>("ai_split", { id }),
+  splitApply: (id: string, op: "apply" | "undo") =>
+    invoke<string[]>("ai_split_apply", { id, op }),
+  prefs: (value?: Prefs) => invoke<Prefs>("preferences", { value }),
+  folder: () => invoke<Prefs>("change_folder"),
+  tray: (op: string) =>
+    invoke<void>("tray_action", {
+      op,
+    }),
+  slots: (day: string, blocks?: import("./model").Slot[]) =>
+    invoke<import("./model").Slot[]>("timetable", { day, blocks }),
+  isIdle: () => invoke<boolean>("is_idle"),
+  awake: () => invoke("awake"),
+  calendar: () => invoke<Calendar>("calendar"),
+  search: (query: string) => invoke<Hit[]>("search_all", { query }),
+  archive: (op: string, day = "", id?: string) =>
+    invoke<void>("archive_action", { op, day, id }),
+  bodies: (day: string, ids: string[]) =>
+    invoke<Memo[]>("bodies", { day, ids }),
+  drop: (cb: (paths: string[], at: Point) => void) =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "drop")
+        cb(payload.paths, {
+          x: payload.position.x / devicePixelRatio,
+          y: payload.position.y / devicePixelRatio,
+        });
+    }),
+  path: (id: string) => invoke<string>("start_file_drag", { id }),
+  open: (id: string) => invoke("open_file", { id }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  dragFile: async (id: string) => {
+    const path = await invoke<string>("start_file_drag", { id });
+    const image =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    return new Promise<{ result: string; cursorPos: Point }>(
+      (resolve, reject) => {
+        const onEvent = new Channel<{ result: string; cursorPos: Point }>(
+          resolve,
+        );
+        invoke("plugin:drag|start_drag", {
+          item: [path],
+          image,
+          onEvent,
+          options: { mode: "copy" },
+        }).catch(reject);
+      },
+    );
+  },
+  view: (view: Day["view"]) => invoke("save_view", { view }),
+  drag: (id: string, op: string, x = 0, y = 0, dx = 0, dy = 0) =>
+    (drag = drag
+      .catch(() => {})
+      .then(() => invoke<void>("tear", { id, op, x, y, dx, dy }))),
+  upload: async (id: string, file: File) =>
+    invoke<string>("save_image", {
+      id,
+      bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+    }),
+  image: (id: string, url: string, day?: string) =>
+    invoke<string>("image", { id, url, day }),
+  day: (day?: string) => invoke<Day>("load_day", { day }),
+  note: () => invoke<Memo>("load_day"),
+  create: (at: Point, kind = "text", payload: unknown = "") =>
+    invoke<Memo>("create_memo", { at, kind, payload }),
+  save: (m: Memo, blocks: Block[], md: string) =>
+    invoke<Memo>("save_memo", { id: m.id, expected: m.md, blocks, md }),
+  layout: (changes: ({ id: string } & Partial<Layout>)[]) =>
+    invoke<void>("update_layout", { changes }),
+  remove: (id: string) => invoke<void>("delete_memo", { id }),
+  restore: (id: string) => invoke<void>("restore_memo", { id }),
+  control: (op: string) => invoke<boolean>("control", { op }),
+  maximized: () => invoke<boolean>("maximized"),
+  snap: () => invoke<void>("snap_layout"),
+  regions: (rects: number[][]) => invoke("set_titlebar_regions", { rects }),
+  metric: (name: string, value: number) => invoke("metric", { name, value }),
+  on: <T>(event: string, cb: (v: T) => void) =>
+    listen<T>(event, (e) => cb(e.payload)),
+};

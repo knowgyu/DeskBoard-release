@@ -1,0 +1,67 @@
+body {
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+}
+section {
+  height: 100vh;
+  padding: 0 var(--space-4);
+  display: flex;
+  flex-direction: column;
+}
+.handle {
+  display: flex;
+  cursor: grab;
+  color: var(--memo-meta);
+  align-items: center;
+  gap: var(--space-1);
+  height: 32px;
+  flex: none;
+  touch-action: none;
+}
+.handle span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.memo-body {
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-bottom: var(--space-3);
+}
+h1,
+h2,
+h3 {
+  font: 600 16px/22px var(--font-sans);
+  margin: 0 0 var(--space-2);
+}
+img {
+  max-width: 100%;
+}
+.task {
+  display: flex;
+  gap: var(--space-2);
+}
+.task input:checked + span {
+  text-decoration: line-through;
+  color: var(--memo-meta);
+}
+.memo-body.edit {
+  user-select: text;
+  flex: 1;
+  padding: 0;
+}
+.link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  cursor: pointer;
+  word-break: break-all;
+}

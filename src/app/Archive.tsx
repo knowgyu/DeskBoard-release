@@ -1,0 +1,114 @@
+import { useState } from "react";
+import type { Calendar, Hit } from "../ipc";
+import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
+import { Resizer, useWidth } from "./Resizer";
+import type { Day } from "../model";
+export function Archive({
+  data,
+  day,
+  go,
+  open,
+  toggle,
+  hits,
+}: {
+  data: Calendar;
+  day: Day;
+  go: (date?: string, id?: string) => void;
+  open: boolean;
+  toggle: () => void;
+  hits?: Hit[];
+}) {
+  const [offset, move] = useState(0);
+  const width = useWidth("archive", 232, 200, 420);
+  const d = new Date(day.day + "T12:00");
+  const first = new Date(d.getFullYear(), d.getMonth() + offset, 1);
+  const end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const prefix =
+    first.getFullYear() +
+    "-" +
+    String(first.getMonth() + 1).padStart(2, "0") +
+    "-";
+  const dates = new Map(data.days.map((e) => [e.day, e.count]));
+  return (
+    <aside
+      className={"panel archive ui-small " + (open ? "" : "mini")}
+      style={open ? { width: width.width } : undefined}
+    >
+      {open && <Resizer side="right" width={width} />}
+      <div className="row">
+        <button aria-label="지난 판" onClick={toggle}>
+          <CalendarDays />
+        </button>
+        {open && (
+          <>
+            <b className="ui-title">{first.getMonth() + 1}월</b>
+            {first.getFullYear()}
+            <button onClick={() => move(offset - 1)}>
+              <ChevronLeft />
+            </button>
+            <button onClick={() => move(offset + 1)}>
+              <ChevronRight />
+            </button>
+          </>
+        )}
+      </div>
+      {open && (
+        <>
+          <div className="month">
+            {[..."일월화수목금토"].map((x) => (
+              <span key={x}>{x}</span>
+            ))}
+            {Array.from({ length: first.getDay() }, (_, i) => (
+              <i key={"d" + i} />
+            ))}
+            {Array.from({ length: end }, (_, i) => {
+              const date = prefix + String(i + 1).padStart(2, "0");
+              const n = dates.get(date) ?? 0;
+              return (
+                <button
+                  key={date}
+                  disabled={!dates.has(date)}
+                  data-today={date === day.today}
+                  aria-pressed={date === day.day}
+                  data-notes={n > 0}
+                  style={
+                    {
+                      "--density": Math.min(6, Math.ceil(n / 4)),
+                    } as React.CSSProperties
+                  }
+                  onClick={() => {
+                    move(0);
+                    go(date);
+                  }}
+                >
+                  {i + 1}
+                </button>
+              );
+            })}
+          </div>
+          <div className="results">
+            {hits ? (
+              hits.map((h) => (
+                <button key={h.day + h.id} onClick={() => go(h.day, h.id)}>
+                  <b>{h.day}</b>
+                  {h.text.slice(0, 40)}
+                </button>
+              ))
+            ) : (
+              <>
+                <h3 className="ui-label">지난 판</h3>
+                {data.days
+                  .filter((e) => e.day < day.today)
+                  .map((e) => (
+                    <button key={e.day} onClick={() => go(e.day)}>
+                      <b>{e.day}</b>메모 {e.count} · 일정 {e.slots}
+                    </button>
+                  ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}

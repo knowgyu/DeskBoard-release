@@ -1,0 +1,195 @@
+import { api } from "../ipc";
+import { Fragment, type ReactNode } from "react";
+import type { Block, Inline, Cell } from "../model";
+
+const content = (c: Cell) =>
+  typeof c === "string" || Array.isArray(c) ? c : c.content;
+function plain(c: string | Inline[] = []): string {
+  return typeof c === "string"
+    ? c
+    : c.map((i) => i.text ?? plain(i.content)).join("");
+}
+export function textOf(blocks: Block[]): string {
+  return blocks
+    .map((b) => {
+      const c = b.content;
+      const body =
+        c && typeof c === "object" && !Array.isArray(c)
+          ? c.rows
+              .map((r) => r.cells.map((v) => plain(content(v))).join(" "))
+              .join("\n")
+          : plain(c);
+      return body + (b.children?.length ? "\n" + textOf(b.children) : "");
+    })
+    .join("\n");
+}
+export function toggle(blocks: Block[], id: string): Block[] {
+  return blocks.map((b) =>
+    b.id === id && b.type === "checkListItem"
+      ? { ...b, props: { ...b.props, checked: !b.props?.checked } }
+      : b.children
+        ? { ...b, children: toggle(b.children, id) }
+        : b,
+  );
+}
+// Preserve the existing Markdown of non-checkbox blocks.
+export function markdown(blocks: Block[], md = "") {
+  const states: boolean[] = [];
+  function walk(bs: Block[]) {
+    for (const b of bs) {
+      if (b.type === "checkListItem") states.push(!!b.props?.checked);
+      walk(b.children ?? []);
+    }
+  }
+  walk(blocks);
+  if (!md)
+    return blocks
+      .map(
+        (b) =>
+          (b.type === "checkListItem"
+            ? "* [" + (b.props?.checked ? "x" : " ") + "] "
+            : "") + textOf([b]),
+      )
+      .join("\n");
+  let index = 0,
+    fence = "";
+  return md
+    .split("\n")
+    .map((line) => {
+      const token = line.trimStart().match(/^(`{3,}|~{3,})/)?.[1];
+      if (token) fence = fence === token ? "" : fence || token;
+      return fence
+        ? line
+        : line.replace(
+            /^(\s*[-*+] \[)[xX ]\]/,
+            (_, a) => a + (states[index++] ? "x" : " ") + "]",
+          );
+    })
+    .join("\n");
+}
+/** 누르면 기본 브라우저로 연다. 판의 끌기·선택은 링크에서 시작하지 않는다(Board의 down). */
+export function Link({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      className="link"
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        api.openUrl(href).catch(() => {});
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </a>
+  );
+}
+function inline(c: string | Inline[] = []): ReactNode {
+  if (typeof c === "string") return c;
+  return c.map((i, n) => {
+    const s = i.styles ?? {};
+    let v: ReactNode = i.text ?? inline(i.content);
+    if (s.bold) v = <strong>{v}</strong>;
+    if (s.italic) v = <em>{v}</em>;
+    if (s.strike) v = <s>{v}</s>;
+    if (s.code) v = <code>{v}</code>;
+    if (i.href) v = <Link href={i.href}>{v}</Link>;
+    return <Fragment key={n}>{v}</Fragment>;
+  });
+}
+type Props = {
+  blocks: Block[];
+  check?: (id: string) => void;
+  images?: Record<string, string>;
+};
+export function Blocks({ blocks, check, images }: Props) {
+  let number = 0;
+  return (
+    <>
+      {blocks.map((b, j) => {
+        const c = b.content,
+          p = b.props ?? {};
+        if (b.type !== "numberedListItem") number = 0;
+        let item: ReactNode;
+        if (c && typeof c === "object" && !Array.isArray(c)) {
+          item = (
+            <table>
+              <tbody>
+                {c.rows.map((r, k) => (
+                  <tr key={k}>
+                    {r.cells.map((v, i) => (
+                      <td key={i}>{inline(content(v))}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          );
+        } else {
+          const v = inline(c);
+          switch (b.type) {
+            case "heading":
+              item =
+                p.level === 1 ? (
+                  <h1>{v}</h1>
+                ) : p.level === 2 ? (
+                  <h2>{v}</h2>
+                ) : (
+                  <h3>{v}</h3>
+                );
+              break;
+            case "checkListItem":
+              item = (
+                <label className="task">
+                  <input
+                    type="checkbox"
+                    checked={!!p.checked}
+                    disabled={!check}
+                    onChange={() => check?.(b.id!)}
+                  />
+                  <span>{v}</span>
+                </label>
+              );
+              break;
+            case "numberedListItem":
+              item = (
+                <div>
+                  {++number}. {v}
+                </div>
+              );
+              break;
+            case "bulletListItem":
+              item = <div>• {v}</div>;
+              break;
+            case "quote":
+              item = <blockquote>{v}</blockquote>;
+              break;
+            case "codeBlock":
+              item = <pre>{v}</pre>;
+              break;
+            case "image":
+              item = images?.[p.url] ? (
+                <img src={images[p.url]} alt={p.caption ?? ""} />
+              ) : (
+                p.caption || p.name
+              );
+              break;
+            default:
+              item = <div>{v || <br />}</div>;
+          }
+        }
+        return (
+          <Fragment key={b.id ?? j}>
+            {item}
+            {!!b.children?.length && (
+              <div className="nested">
+                <Blocks blocks={b.children} check={check} images={images} />
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}

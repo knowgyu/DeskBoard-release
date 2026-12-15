@@ -1,0 +1,1 @@
+{"identifier":"default","windows":["board","tearout-*","drag","traymenu"],"permissions":["drag:allow-start-drag","core:event:allow-listen","core:event:allow-unlisten"]}

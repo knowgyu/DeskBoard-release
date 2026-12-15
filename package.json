@@ -1,0 +1,34 @@
+{
+  "name": "deskboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "release": "tauri build --no-bundle",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@tauri-apps/api": "2.9.1",
+    "@blocknote/core": "0.41.1",
+    "@blocknote/react": "0.41.1",
+    "@blocknote/mantine": "0.41.1",
+    "@mantine/core": "8.3.2",
+    "@mantine/hooks": "8.3.2",
+    "@mantine/utils": "6.0.22",
+    "pretendard": "1.3.9",
+    "lucide-react": "0.468.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.9.5",
+    "vite": "7.2.4",
+    "vitest": "3.2.4",
+    "typescript": "5.9.3",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "prettier": "3.5.3"
+  }
+}

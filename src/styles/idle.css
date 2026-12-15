@@ -1,0 +1,36 @@
+.idle {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  background: var(--scrim-idle);
+  backdrop-filter: blur(var(--blur-idle));
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+@keyframes shake {
+  25% {
+    rotate: -2deg;
+  }
+  75% {
+    rotate: 2deg;
+  }
+}
+@keyframes pulse {
+  50% {
+    outline-color: transparent;
+  }
+}
+:is(article, section, div).ringing {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  animation:
+    shake 0.2s 3,
+    pulse 1.2s 8;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(article, section, div).ringing {
+    animation: pulse 1.2s 8 !important;
+  }
+}

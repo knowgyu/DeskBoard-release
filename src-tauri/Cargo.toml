@@ -1,0 +1,32 @@
+[package]
+name = "deskboard"
+version = "1.0.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-codegen = "=2.5.2"
+tauri-build = { version = "=2.5.3", features = [] }
+
+[dependencies]
+winreg = "=0.56.0"
+rfd = { version="=0.15.4", default-features=false }
+windows = {version="=0.61.3",features= ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "ApplicationModel", "Management_Deployment"] }
+zip = { version = "=2.4.2", default-features = false, features= ["deflate"] }
+rusqlite = {version="=0.32.1", features= ["bundled"] }
+tauri-plugin-drag = "=2.1.0"
+tauri = { version = "=2.9.5", features = ["tray-icon", "image-png"] }
+tauri-runtime = "=2.9.2"
+tauri-macros = "=2.5.2"
+webview2-com = "=0.38.2"
+tauri-plugin-single-instance = "=2.3.4"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+chrono = "=0.4.42"
+ulid = "=1.2.1"
+sha2 = "=0.10.9"
+base64 = "=0.22.1"
+windows-sys = { version = "=0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_RemoteDesktop", "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security_Credentials"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+qa = []

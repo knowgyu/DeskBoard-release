@@ -1,0 +1,180 @@
+use super::{
+    probe::Probe,
+    store::{read, write, Result, Store, ERR},
+};
+use serde_json::{json, Value as V};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tauri::{AppHandle, Emitter, Manager};
+fn pointer(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| ERR)?
+        .join("data-location.json"))
+}
+pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
+    let p = pointer(app)?;
+    if !p.exists() {
+        return Ok(default);
+    }
+    let target = PathBuf::from(read(p)?["root"].as_str().ok_or(ERR)?);
+    if !target.join(".deskboard/state.json").exists() {
+        return Err("데이터 폴더를 찾을 수 없어요".into());
+    }
+    Ok(target)
+}
+pub fn current(s: &Store) -> V {
+    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system"});
+    if let Ok(saved) = read(s.root.join("settings.json")) {
+        for k in ["boundary", "idle", "start", "end", "startup", "theme"] {
+            if !saved[k].is_null() {
+                v[k] = saved[k].clone()
+            }
+        }
+    }
+    v["root"] = json!(s.root);
+    v
+}
+pub fn startup(active: bool) -> Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+        .map_err(|_| ERR)?;
+    if active {
+        let exe = std::env::current_exe().map_err(|_| ERR)?;
+        key.set_value("DeskBoard", &format!("\"{}\"", exe.display()))
+            .map_err(|_| ERR)?;
+    } else if let Err(e) = key.delete_value("DeskBoard") {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(ERR.into());
+        }
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) -> Result<V> {
+    let s = db.lock().map_err(|_| ERR)?;
+    if let Some(mut v) = value {
+        let n = |k: &str| v[k].as_u64().unwrap_or(u64::MAX);
+        if n("boundary") >= 1440
+            || n("idle") > 1440
+            || n("start") >= n("end")
+            || n("end") > 24
+            || !matches!(v["theme"].as_str(), Some("light" | "dark" | "system"))
+        {
+            return Err(ERR.into());
+        }
+        let on = v["startup"].as_bool().ok_or(ERR)?;
+        if app.state::<Probe>().0.is_none() && current(&s)["startup"] != on {
+            startup(on)?
+        }
+        v.as_object_mut().ok_or(ERR)?.remove("root");
+        write(&s.root.join("settings.json"), &v)?;
+        super::clock::wake(false);
+        let _ = app.emit("preferences", current(&s));
+    }
+    Ok(current(&s))
+}
+fn copy(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst).map_err(|_| ERR)?;
+    for item in fs::read_dir(src).map_err(|_| ERR)? {
+        let item = item.map_err(|_| ERR)?;
+        let ty = item.file_type().map_err(|_| ERR)?;
+        let to = dst.join(item.file_name());
+        if ty.is_dir() {
+            copy(&item.path(), &to)?
+        } else if ty.is_file() {
+            fs::copy(item.path(), to).map_err(|_| ERR)?;
+        } else {
+            return Err(ERR.into());
+        }
+    }
+    Ok(())
+}
+fn relocate(s: &mut Store, to: &Path, config: &Path) -> Result<()> {
+    let from = s.root.canonicalize().map_err(|_| ERR)?;
+    let dest = to.canonicalize().map_err(|_| ERR)?;
+    if dest.starts_with(&from) || dest.read_dir().map_err(|_| ERR)?.next().is_some() {
+        return Err("빈 폴더를 골라 주세요".into());
+    }
+    let parts = ["days", "trash", "백업", "settings.json", "ai.json", ".deskboard"];
+    for name in parts {
+        let p = from.join(name);
+        if !p.exists() {
+            continue;
+        }
+        if p.is_symlink() {
+            return Err(ERR.into());
+        }
+        if p.is_dir() {
+            if name == ".deskboard" {
+                for f in ["state.json", "window.json"] {
+                    if p.join(f).is_file() {
+                        write(&to.join(name).join(f), &read(p.join(f))?)?
+                    }
+                }
+            } else {
+                copy(&p, &to.join(name))?
+            }
+        } else {
+            fs::copy(p, to.join(name)).map_err(|_| ERR)?;
+        }
+    }
+    let check = Store::open(to.to_owned())?;
+    if check.board != s.board {
+        return Err(ERR.into());
+    }
+    write(config, &json!({"root":to}))?;
+    *s = check;
+    for part in ["days", "trash", "백업"] {
+        let path = from.join(part);
+        if path.is_dir() {
+            fs::remove_dir_all(path).map_err(|_| ERR)?
+        }
+    }
+    for file in [
+        "settings.json",
+        "ai.json",
+        ".deskboard/index.sqlite",
+        ".deskboard/state.json",
+        ".deskboard/window.json",
+    ] {
+        if from.join(file).is_file() {
+            fs::remove_file(from.join(file)).map_err(|_| ERR)?
+        }
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn change_folder(app: AppHandle, db: crate::commands::Db<'_>) -> Result<V> {
+    if app.state::<Probe>().0.is_some() {
+        return Err("시험 폴더에서는 변경할 수 없어요".into());
+    }
+    let folder = rfd::AsyncFileDialog::new().pick_folder().await;
+    let mut s = db.lock().map_err(|_| ERR)?;
+    if let Some(f) = folder {
+        relocate(&mut s, f.path(), &pointer(&app)?)?
+    }
+    Ok(current(&s))
+}
+#[test]
+#[allow(non_snake_case)]
+fn FR60_move_and_reject_overlap() {
+    let temp = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+    let mut s = Store::open(temp.join("src")).unwrap();
+    let id = s
+        .create(json!({"x":0,"y":0}), "text", json!("파일 이동"))
+        .unwrap()["id"]
+        .clone();
+    let config = temp.join("pointer.json");
+    assert!(relocate(&mut s, &temp.join("src/days"), &config).is_err());
+    let dest = temp.join("new");
+    fs::create_dir_all(&dest).unwrap();
+    relocate(&mut s, &dest, &config).unwrap();
+    assert_eq!(s.load(None).unwrap()["memos"][0]["id"], id);
+    assert!(!temp.join("src/days").exists());
+    fs::remove_dir_all(temp).unwrap();
+}

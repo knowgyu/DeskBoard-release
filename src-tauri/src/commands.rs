@@ -1,0 +1,258 @@
+use crate::host::{
+    store::{Result, Store, ERR},
+    titlebar,
+};
+use serde_json::Value as V;
+use std::sync::Mutex;
+use tauri::{Emitter, State, WebviewWindow as Win};
+pub type Db<'a> = State<'a, Mutex<Store>>;
+#[tauri::command]
+pub fn load_day(db: Db, day: Option<String>, window: Win) -> Result<V> {
+    let s = db.lock().map_err(|_| ERR)?;
+    if let Some(id) = window.label().strip_prefix("tearout-") {
+        return s.memo(s.item(id)?);
+    }
+    s.load(day)
+}
+#[tauri::command]
+pub fn create_memo(db: Db, at: V, kind: String, payload: V) -> Result<V> {
+    db.lock().map_err(|_| ERR)?.create(at, &kind, payload)
+}
+#[tauri::command]
+pub fn save_memo(
+    db: Db,
+    window: Win,
+    id: String,
+    blocks: V,
+    md: String,
+    expected: String,
+) -> Result<V> {
+    let m = db
+        .lock()
+        .map_err(|_| ERR)?
+        .save(&id, blocks, &md, &expected)?;
+    let _ = window.emit("memo_changed", &m);
+    Ok(m)
+}
+#[tauri::command]
+pub fn update_layout(db: Db, changes: Vec<V>) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.patch(changes)?;
+    crate::host::clock::wake(false);
+    Ok(())
+}
+#[tauri::command]
+pub fn delete_memo(db: Db, id: String) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.trash(&id, false)
+}
+#[tauri::command]
+pub fn restore_memo(db: Db, id: String) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.trash(&id, true)
+}
+#[tauri::command]
+pub fn set_titlebar_regions(rects: [[i32; 4]; 2]) {
+    *titlebar::REGIONS.lock().unwrap() = rects
+}
+// Tauri's is_maximized() lags behind WM_SIZE; Win32 does not.
+#[tauri::command]
+pub fn maximized(window: Win) -> bool {
+    window
+        .hwnd()
+        .map(|h| unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(h.0 as _) } != 0)
+        .unwrap_or(false)
+}
+// Q48: opens the Windows 11 snap layout flyout (Win+Z) for the board, because WebView2
+// keeps the maximize-button hover from reaching the window's WM_NCHITTEST.
+// Only when the board is the foreground window and no mouse button is down.
+#[tauri::command]
+pub fn snap_layout(window: Win) {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::GetForegroundWindow};
+    let Ok(h) = window.hwnd() else { return };
+    unsafe {
+        if GetForegroundWindow() != h.0 as _
+            || GetAsyncKeyState(VK_LBUTTON as i32) < 0
+            || GetAsyncKeyState(VK_RBUTTON as i32) < 0
+            || GetAsyncKeyState(VK_LWIN as i32) < 0
+            || GetAsyncKeyState(VK_RWIN as i32) < 0
+        {
+            return;
+        }
+        let key = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let z = b'Z' as u16;
+        let inputs = [key(VK_LWIN, false), key(z, false), key(z, true), key(VK_LWIN, true)];
+        SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+    }
+}
+#[tauri::command]
+pub fn control(window: Win, op: String) -> tauri::Result<bool> {
+    match op.as_str() {
+        "min" => window.minimize()?,
+        "max" => {
+            if window.is_maximized()? {
+                window.unmaximize()?
+            } else {
+                window.maximize()?
+            }
+        }
+        "close" => window.close()?,
+        "move" => window.start_dragging()?,
+        "pin" => {
+            window.set_always_on_top(!window.is_always_on_top()?)?;
+            crate::host::windows::remember(&window);
+            if let Some(pin) =
+                tauri::Manager::try_state::<tauri::menu::CheckMenuItem<tauri::Wry>>(&window)
+            {
+                pin.set_checked(window.is_always_on_top()?)?
+            }
+        }
+        _ => (),
+    }
+    window.is_always_on_top()
+}
+
+#[tauri::command]
+pub fn save_image(db: Db, id: String, bytes: Vec<u8>) -> Result<String> {
+    db.lock().map_err(|_| ERR)?.save_image(&id, &bytes)
+}
+#[tauri::command]
+pub fn image(db: Db, id: String, url: String, day: Option<String>) -> Result<String> {
+    let s = db.lock().map_err(|_| ERR)?;
+    if let Some(d) = day.filter(|d| d != &s.day && crate::core::layout::valid_day(d)) {
+        let b = crate::host::store::read(s.dir(&d).join("board.json"))?;
+        let m = b["memos"]
+            .as_array()
+            .ok_or(ERR)?
+            .iter()
+            .find(|m| m["id"] == id)
+            .ok_or(ERR)?;
+        return s.image_of(m, &id, &url);
+    }
+    s.image(&id, &url)
+}
+
+#[tauri::command]
+pub fn save_view(db: Db, view: V) -> Result<()> {
+    if !view["x"].is_number()
+        || !view["y"].is_number()
+        || !view["zoom"]
+            .as_f64()
+            .is_some_and(|z| (0.25..=2.).contains(&z))
+    {
+        return Err(ERR.into());
+    }
+    let mut s = db.lock().map_err(|_| ERR)?;
+    s.board["view"] = view;
+    s.commit()
+}
+#[tauri::command]
+pub fn start_file_drag(db: Db, id: String) -> Result<std::path::PathBuf> {
+    db.lock().map_err(|_| ERR)?.file_path(&id)
+}
+/// 링크 메모와 메모 안 링크를 기본 브라우저(메일은 메일 앱)로 연다.
+#[tauri::command]
+pub fn open_url(url: String) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let lower = url.to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p))
+        || url.chars().any(|c| c.is_control() || c == ' ')
+    {
+        return Err("열 수 없는 주소예요".into());
+    }
+    let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+    let open: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let ok = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            open.as_ptr(),
+            wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    } as isize;
+    if ok <= 32 {
+        return Err("열 수 없는 주소예요".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn open_file(db: Db, id: String) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.open_file(&id)
+}
+
+#[tauri::command]
+pub async fn bodies(db: Db<'_>, day: String, ids: Vec<String>) -> Result<Vec<V>> {
+    let s = db.lock().map_err(|_| ERR)?;
+    let lookup: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+    let old;
+    let items = if day == s.day {
+        s.items()
+    } else {
+        if !crate::core::layout::valid_day(&day) {
+            return Err(ERR.into());
+        }
+        old = crate::host::store::read(s.dir(&day).join("board.json"))?;
+        old["memos"].as_array().ok_or(ERR)?
+    };
+    items
+        .iter()
+        .filter(|m| lookup.contains(m["id"].as_str().unwrap_or("")))
+        .map(|m| s.memo(m))
+        .collect()
+}
+
+#[tauri::command]
+pub async fn calendar(db: Db<'_>) -> Result<V> {
+    Ok(db.lock().map_err(|_| ERR)?.calendar())
+}
+#[tauri::command]
+pub async fn search_all(db: Db<'_>, query: String) -> Result<Vec<V>> {
+    let s = db.lock().map_err(|_| ERR)?;
+    crate::host::index::search(&s, &query)
+}
+#[tauri::command]
+pub async fn archive_action(
+    db: Db<'_>,
+    app: tauri::AppHandle,
+    op: String,
+    day: String,
+    id: Option<String>,
+) -> Result<()> {
+    use tauri::Manager;
+    let notes = {
+        let mut s = db.lock().map_err(|_| ERR)?;
+        match op.as_str() {
+            "undo" => return s.undo_roll(),
+            "bring" => return s.bring(&day, Some(&id.ok_or(ERR)?)),
+            "restore" => s.restore_zip(&day)?,
+            _ => return Err(ERR.into()),
+        }
+        s.items()
+            .iter()
+            .filter(|m| m["torn"].is_object())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    app.clone()
+        .run_on_main_thread(move || {
+            for (label, w) in app.webview_windows() {
+                if label.starts_with("tearout-") {
+                    let _ = w.destroy();
+                }
+            }
+            for m in notes {
+                let _ = crate::host::windows::note(&app, &m);
+            }
+        })
+        .map_err(|_| ERR.into())
+}

@@ -1,0 +1,99 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod commands;
+mod core;
+mod host;
+use commands::*;
+use std::{env, path::PathBuf, sync::Mutex};
+use tauri::Manager;
+fn main() {
+    // Retain Tauri's installer marker when linking without the updater plugin.
+    std::hint::black_box(tauri::utils::platform::bundle_type());
+    let mut args = env::args_os();
+    let custom = args.any(|a| a == "--data-dir");
+    let root = if custom {
+        PathBuf::from(args.next().expect("--data-dir"))
+    } else {
+        assert!(!cfg!(debug_assertions), "--data-dir required");
+        PathBuf::from(env::var_os("USERPROFILE").unwrap()).join("DeskBoard")
+    };
+    tauri::Builder::default()
+        .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            host::windows::show(app)
+        }))
+        .invoke_handler(tauri::generate_handler![
+            host::tray::tray_action,
+            host::settings::preferences,
+            host::settings::change_folder,
+            save_view,
+            open_file,
+            open_url,
+            start_file_drag,
+            host::windows::tear,
+            save_image,
+            image,
+            load_day,
+            calendar,
+            host::alarm::timetable,
+            host::alarm::awake,
+            host::alarm::is_idle,
+            search_all,
+            archive_action,
+            bodies,
+            create_memo,
+            save_memo,
+            update_layout,
+            delete_memo,
+            restore_memo,
+            set_titlebar_regions,
+            control,
+            maximized,
+            snap_layout,
+            host::probe::metric,
+            host::ai::ai_settings,
+            host::ai::ai_test,
+            host::ai::ai_suggestions,
+            host::ai::ai_tidy,
+            host::ai::ai_split,
+            host::ai::ai_split_apply
+        ])
+        .setup(move |app| {
+            let root = if custom {
+                root
+            } else {
+                host::settings::root(app.handle(), root).map_err(std::io::Error::other)?
+            };
+            let mut db = host::store::Store::open(root).map_err(std::io::Error::other)?;
+            if !custom {
+                let _ = host::settings::startup(host::settings::current(&db)["startup"] == true);
+            }
+            host::clock::check(&mut db).map_err(std::io::Error::other)?;
+            app.manage(host::probe::Probe(
+                custom.then(|| db.root.join(".deskboard")),
+            ));
+            let notes: Vec<_> = db
+                .items()
+                .iter()
+                .filter(|m| m["torn"].is_object())
+                .cloned()
+                .collect();
+            let root = db.root.clone();
+            app.manage(Mutex::new(db));
+            host::windows::init(app.handle(), root, notes, custom)?;
+            host::clock::start(app.handle().clone());
+            host::tray::init(app.handle())?;
+            #[cfg(feature = "qa")]
+            {
+                let mut args = env::args_os();
+                if custom && args.any(|a| a == "--verify") {
+                    host::verify::run(
+                        app.handle().clone(),
+                        args.next().unwrap().to_string_lossy().into_owned(),
+                    );
+                }
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("DeskBoard");
+}

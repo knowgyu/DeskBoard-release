@@ -1,0 +1,68 @@
+export type Inline = {
+  type?: string;
+  text?: string;
+  styles?: Record<string, boolean | string>;
+  href?: string;
+  content?: Inline[];
+};
+export type Cell = string | Inline[] | { content: Inline[] };
+export type Block = {
+  id?: string;
+  type: string;
+  props?: Record<string, any>;
+  content?: string | Inline[] | { rows: { cells: Cell[] }[] };
+  children?: Block[];
+};
+export const colors = [
+  "white",
+  "yellow",
+  "green",
+  "blue",
+  "pink",
+  "purple",
+  "orange",
+  "gray",
+] as const;
+export type Point = { x: number; y: number };
+export type Layout = Point & {
+  w: number;
+  h: number | null;
+  z: number;
+  color: (typeof colors)[number];
+  pinned: boolean;
+  locked: boolean;
+  carried: boolean;
+  torn: null | (Point & { monitor: string; collapsed: boolean });
+  asked?: string[];
+  pasted?: boolean;
+  alarm: null | { at: string; fired: boolean };
+};
+export type Memo = Layout & {
+  id: string;
+  home: string;
+  kind: "text" | "link" | "image" | "file";
+  blocks: Block[];
+  md: string;
+  md_changed: boolean;
+  edited: string;
+  created: string;
+  url?: string;
+  file?: { path: string; name: string; size: number };
+};
+export type Day = {
+  day: string;
+  memos: Memo[];
+  view: Point & { zoom: number };
+  today: string;
+};
+
+export type Slot = {
+  id: string;
+  start: string;
+  end: string;
+  title: string;
+  memo: string | null;
+  alert: boolean;
+  fired?: boolean;
+  snooze?: number | null;
+};

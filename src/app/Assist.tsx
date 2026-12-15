@@ -1,0 +1,426 @@
+// AI on the board (FR-53~57): settings, the morning suggestion band, and the split panel.
+// AI only proposes. Nothing changes until the user presses 받기, and every 받기 can be undone.
+import type { Step } from "./undo";
+import { useEffect, useState, type MutableRefObject } from "react";
+import {
+  CalendarClock,
+  Combine,
+  ListChecks,
+  Pin,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  api,
+  type AiConfig,
+  type AiKind,
+  type Part,
+  type Suggestions,
+  type Tidy,
+} from "../ipc";
+
+type History = MutableRefObject<Step[]>;
+
+export function useAi(today?: string) {
+  const [cfg, setCfg] = useState<AiConfig>();
+  const [tidy, setTidy] = useState<Suggestions>(null);
+  const refresh = () => api.suggestions().then(setTidy, () => setTidy(null));
+  useEffect(() => {
+    api.ai().then(setCfg);
+    refresh();
+    const offs = [
+      api.on("ai_changed", () => {
+        api.ai().then(setCfg);
+        refresh();
+      }),
+      api.on("suggestions", refresh),
+    ];
+    return () => offs.forEach((p) => p.then((off) => off()));
+  }, [today]);
+  return {
+    cfg,
+    ready: !!cfg?.ok && cfg.kind !== "off",
+    tidy,
+    setTidy,
+    refresh,
+  };
+}
+
+// Korean particle by the last syllable's final consonant: 을/를, 으로/로.
+export function josa(word: string, pair: "을를" | "으로") {
+  const c = word.charCodeAt(word.length - 1);
+  if (c < 0xac00 || c > 0xd7a3) return pair === "을를" ? "을(를)" : "(으)로";
+  const tail = (c - 0xac00) % 28;
+  if (pair === "을를") return tail ? "을" : "를";
+  return tail && tail !== 8 ? "으로" : "로";
+}
+const quote = (s?: string) => "“" + (s || "메모") + "”";
+const obj = (s?: string) => quote(s) + josa(s || "메모", "을를");
+export function describe(t: Tidy) {
+  const n = t.names ?? [];
+  switch (t.action) {
+    case "pin":
+      return obj(n[0]) + " 고정 메모로 옮겨요";
+    case "remove_checked":
+      return quote(n[0]) + "에서 체크된 줄을 지워요";
+    case "merge": {
+      const name = t.title ?? n[0];
+      return (
+        "메모 " +
+        t.ids.length +
+        "개를 " +
+        quote(name) +
+        josa(name || "메모", "으로") +
+        " 합쳐요"
+      );
+    }
+    case "to_timetable":
+      return (
+        "오늘 " +
+        t.start +
+        "~" +
+        t.end +
+        " " +
+        obj(t.title) +
+        " 시간표에 넣어요"
+      );
+  }
+}
+const icons = {
+  pin: Pin,
+  remove_checked: ListChecks,
+  merge: Combine,
+  to_timetable: CalendarClock,
+};
+
+export function Band({
+  data,
+  setData,
+  reload,
+  history,
+  glow,
+}: {
+  data: Suggestions;
+  setData: (s: Suggestions) => void;
+  reload: () => Promise<void>;
+  history: History;
+  glow: (ids: string[]) => void;
+}) {
+  const [open, show] = useState(false);
+  const [busy, work] = useState(false);
+  const [error, fail] = useState("");
+  if (!data || !data.ready || data.closed) return null;
+  const items = data.items.map((t, i) => ({ t, i }));
+  const waiting = items.filter((x) => x.t.status === "open");
+  if (!waiting.length) return null;
+  async function accept(list: { t: Tidy; i: number }[]) {
+    work(true);
+    fail("");
+    const done: number[] = [];
+    try {
+      for (const { i } of list) {
+        setData(await api.tidy("apply", i));
+        done.push(i);
+      }
+    } catch (e) {
+      fail(String(e));
+    }
+    work(false);
+    if (!done.length) return;
+    await reload();
+    glow(list.flatMap((x) => (done.includes(x.i) ? [x.t.ids[0]] : [])));
+    history.current.push(async () => {
+      for (const i of [...done].reverse()) setData(await api.tidy("undo", i));
+      await reload();
+    });
+  }
+  async function reject(i: number) {
+    setData(await api.tidy("reject", i));
+    history.current.push(async () => setData(await api.tidy("undo", i)));
+  }
+  return (
+    <div className="band-wrap">
+      <div className="band ui-body" role="status">
+        <Sparkles className="spark" size={16} />
+        어제 메모 정리 제안이 {waiting.length}개 있어요
+        <button className="go" onClick={() => show(!open)}>
+          {open ? "접기" : "보기"}
+        </button>
+        <button
+          className="x"
+          aria-label="제안 닫기"
+          onClick={async () => setData(await api.tidy("close"))}
+        >
+          <X size={16} />
+        </button>
+      </div>
+      {open && (
+        <div className="band-list">
+          <div className="hd ui-label">
+            <Sparkles className="spark-ink" size={16} />
+            AI가 만든 제안이에요. 받은 것만 반영돼요
+            <span className="sp" />
+            <button disabled={busy} onClick={() => accept(waiting)}>
+              모두 받기
+            </button>
+          </div>
+          {waiting.map(({ t, i }) => {
+            const Icon = icons[t.action];
+            return (
+              <div className="ln" key={i}>
+                <span className="kind">
+                  <Icon size={16} />
+                </span>
+                <p>
+                  {describe(t)}
+                  <small>{t.reason}</small>
+                </p>
+                <button
+                  className="ok"
+                  disabled={busy}
+                  onClick={() => accept([{ t, i }])}
+                >
+                  받기
+                </button>
+                <button
+                  className="no"
+                  disabled={busy}
+                  onClick={() => reject(i)}
+                >
+                  거절
+                </button>
+              </div>
+            );
+          })}
+          {error && <p className="err ui-small">{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const kinds = {
+  todo: "할 일",
+  schedule: "일정",
+  contact: "연락처",
+  note: "참고",
+};
+export function SplitPanel({
+  id,
+  close,
+  reload,
+  history,
+  glow,
+}: {
+  id: string;
+  close: () => void;
+  reload: () => Promise<void>;
+  history: History;
+  glow: (ids: string[]) => void;
+}) {
+  const [parts, setParts] = useState<Part[]>();
+  const [error, fail] = useState("");
+  const [busy, work] = useState(false);
+  useEffect(() => {
+    api.split(id).then(setParts, (e) => fail(String(e)));
+  }, [id]);
+  async function accept() {
+    work(true);
+    try {
+      const ids = await api.splitApply(id, "apply");
+      await reload();
+      glow(ids);
+      history.current.push(async () => {
+        await api.splitApply(id, "undo");
+        await reload();
+      });
+      close();
+    } catch (e) {
+      fail(String(e));
+      work(false);
+    }
+  }
+  return (
+    <div className="band-wrap">
+      <div className="band-list">
+        <div className="hd ui-label">
+          <Sparkles className="spark-ink" size={16} />
+          {parts
+            ? "메모 " + parts.length + "개로 나누는 제안이에요"
+            : error
+              ? "나누기 제안"
+              : "AI가 나누는 중…"}
+          <span className="sp" />
+          {parts && (
+            <button disabled={busy} onClick={accept}>
+              받기
+            </button>
+          )}
+          <button className="no" aria-label="닫기" onClick={close}>
+            <X size={16} />
+          </button>
+        </div>
+        {parts?.map((p, n) => (
+          <div className="ln" key={n}>
+            <span className="kind ui-small">{kinds[p.kind]}</span>
+            <p>
+              {p.title}
+              {p.start && (
+                <small>
+                  {p.start}~{p.end} 시간표에도 넣어요
+                </small>
+              )}
+              <small>
+                {p.md
+                  .split("\n")
+                  .slice(2)
+                  .map((l) => l.replace(/^\* \[ \] /, "").trim())
+                  .filter(Boolean)
+                  .join(" · ")
+                  .slice(0, 90)}
+              </small>
+            </p>
+          </div>
+        ))}
+        {parts && (
+          <p className="ui-small note">
+            원래 메모는 그대로 두고, 오른쪽에 새 메모를 만들어요.
+          </p>
+        )}
+        {error && <p className="err ui-small">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+const choices: [AiKind, string][] = [
+  ["off", "끄기"],
+  ["api", "API 연결 (사내 서버 등)"],
+  ["codex", "Codex 앱"],
+  ["claude", "Claude 앱"],
+  ["gemini", "Gemini CLI"],
+];
+export function AiPrefs() {
+  const [cfg, setCfg] = useState<AiConfig>();
+  const [draft, setDraft] = useState<AiConfig>();
+  const [key, setKey] = useState("");
+  const [testing, test] = useState(false);
+  const [result, setResult] = useState("");
+  useEffect(() => {
+    api.ai().then((c) => {
+      setCfg(c);
+      setDraft(c);
+    });
+  }, []);
+  if (!cfg || !draft) return null;
+  async function save(next: AiConfig, k?: string) {
+    setResult("");
+    try {
+      const c = await api.ai(next, k);
+      setCfg(c);
+      setDraft(c);
+      setKey("");
+    } catch (e) {
+      setResult(String(e));
+    }
+  }
+  async function check() {
+    test(true);
+    setResult("");
+    const c = await api.aiTest().catch((e) => ({ ...cfg!, error: String(e) }));
+    test(false);
+    setCfg(c);
+    setDraft(c);
+    setResult(
+      c.error
+        ? c.error
+        : "연결됐어요 (" + ((c.ms ?? 0) / 1000).toFixed(1) + "초)",
+    );
+  }
+  const cli = draft.kind !== "off" && draft.kind !== "api";
+  return (
+    <>
+      <b className="ai-title">AI</b>
+      <label className="row">
+        연결 방식
+        <select
+          value={draft.kind}
+          onChange={(e) =>
+            save({ ...draft, kind: e.target.value as AiKind, model: "" })
+          }
+        >
+          {choices.map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+              {k !== "off" && k !== "api" && cfg.found && !cfg.found[k]
+                ? " · 찾을 수 없음"
+                : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {draft.kind === "api" && (
+        <>
+          <label className="row">
+            주소
+            <input
+              placeholder="http://10.0.0.5:8000/v1"
+              value={draft.url}
+              onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+              onBlur={() => draft.url !== cfg.url && save(draft)}
+            />
+          </label>
+          <label className="row">
+            키
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder={
+                cfg.has_key ? "저장됨 · 바꾸려면 입력" : "없으면 비워 두기"
+              }
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              onBlur={() => key && save(draft, key)}
+            />
+          </label>
+          {cfg.has_key && (
+            <button onClick={() => save(draft, "")}>키 지우기</button>
+          )}
+        </>
+      )}
+      {draft.kind !== "off" && (
+        <label className="row">
+          모델
+          <input
+            placeholder={cli ? draft.default_model || "기본 모델" : "모델 이름"}
+            value={draft.model}
+            onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+            onBlur={() => draft.model !== cfg.model && save(draft)}
+          />
+        </label>
+      )}
+      <small>{cfg.where}</small>
+      {draft.kind !== "off" && (
+        <>
+          <div className="row">
+            {cfg.ok
+              ? "연결 확인됨 · 정리 제안이 켜져 있어요"
+              : "연결 확인 전이에요"}
+            <button disabled={testing} onClick={check}>
+              {testing ? "확인 중…" : "연결 확인"}
+            </button>
+          </div>
+          <label className="row">
+            보낸 내용 마지막 1건 남기기
+            <input
+              type="checkbox"
+              checked={draft.log}
+              onChange={(e) => save({ ...draft, log: e.target.checked })}
+            />
+          </label>
+        </>
+      )}
+      {result && <small role="status">{result}</small>}
+    </>
+  );
+}

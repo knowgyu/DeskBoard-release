@@ -1,0 +1,1174 @@
+import { useState, useEffect, useRef } from "react";
+import { Minus, Square, Copy, X, Pin, Search } from "lucide-react";
+import { api } from "../ipc";
+import type { Day, Memo, Point, Block } from "../model";
+import { colors } from "../model";
+import { Card } from "../memo/Card";
+import icon from "../icon.svg";
+import { Archive } from "./Archive";
+import { AiPrefs, Band, SplitPanel, useAi } from "./Assist";
+import { undoStack, reversible, type Step } from "./undo";
+import type { Calendar, Hit } from "../ipc";
+import { Settings } from "lucide-react";
+function Title({ day, children }: { day: string; children: React.ReactNode }) {
+  const [pin, set] = useState(false);
+  const [maxed, setMaxed] = useState(false);
+  const hover = useRef<number>();
+  const max = useRef<HTMLButtonElement>(null),
+    drag = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    api.control("state").then(set);
+    const off = api.on<boolean>("pin_changed", set);
+    const update = () => {
+      api.maximized().then(setMaxed);
+      api.regions(
+        [max, drag].map((ref) => {
+          const r = ref.current!.getBoundingClientRect();
+          return [r.left, r.top, r.right, r.bottom].map((x) =>
+            Math.round(x * devicePixelRatio),
+          );
+        }),
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(drag.current!);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      off.then((f) => f());
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return (
+    <header>
+      <div
+        ref={drag}
+        className="title"
+        onDoubleClick={() => api.control("max")}
+        onMouseDown={(e) => {
+          if (e.button === 0 && e.detail === 1) api.control("move");
+        }}
+      >
+        <img src={icon} width={24} />
+        <b className="ui-title">DeskBoard</b>
+        <span className="ui-label">
+          {new Date(day + "T12:00").toLocaleDateString("ko-KR", {
+            month: "long",
+            day: "numeric",
+            weekday: "long",
+          })}
+        </span>
+      </div>
+      {children}
+      <button
+        aria-label="상단 고정"
+        aria-pressed={pin}
+        onClick={() => api.control("pin").then(set)}
+      >
+        <Pin />
+      </button>
+      <button aria-label="최소화" onClick={() => api.control("min")}>
+        <Minus />
+      </button>
+      <button
+        aria-label={maxed ? "이전 크기로" : "최대화"}
+        ref={max}
+        onClick={() => {
+          clearTimeout(hover.current);
+          api.control("max");
+        }}
+        onPointerEnter={(e) => {
+          // Q48: WebView2 takes the hit test, so Windows never sees HTMAXBUTTON on hover.
+          if (e.buttons) return;
+          hover.current = window.setTimeout(() => api.snap(), 500);
+        }}
+        onPointerLeave={() => clearTimeout(hover.current)}
+      >
+        {maxed ? <Copy style={{ transform: "scaleX(-1)" }} /> : <Square />}
+      </button>
+      <button aria-label="닫기" onClick={() => api.control("close")}>
+        <X />
+      </button>
+    </header>
+  );
+}
+async function load(date?: string) {
+  const d = await api.day(date);
+  if (d.day !== d.today) return d;
+  await sync(d.memos);
+  return d;
+}
+async function sync(memos: Memo[]) {
+  const updates = memos.filter((m) => m.md_changed);
+  if (updates.length) {
+    const { BlockNoteEditor } = await import("@blocknote/core");
+    const parser = BlockNoteEditor.create();
+    for (const m of updates) {
+      const blocks = parser.tryParseMarkdownToBlocks(m.md) as Block[];
+      Object.assign(m, await api.save(m, blocks, m.md));
+    }
+  }
+}
+
+import { snap, type Guide } from "../board/snap";
+import { pasteKind } from "../board/paste";
+import { Home, Plus } from "lucide-react";
+import type { Layout } from "../model";
+type Patch = { id: string } & Partial<Layout>;
+import { Schedule, dropTime, hh } from "./Schedule";
+import { Idle } from "./Idle";
+import { times } from "../memo/time";
+import { Preferences } from "./Preferences";
+import type { Prefs } from "../ipc";
+/** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
+function free() {
+  const top = (document.querySelector("header")?.getBoundingClientRect().bottom ?? 48) + 24;
+  const a = document.querySelector(".archive")?.getBoundingClientRect();
+  const s = document.querySelector(".schedule")?.getBoundingClientRect();
+  const left = (a && a.width ? a.right : 0) + 24;
+  const right = (s && s.width ? s.left : innerWidth) - 24;
+  const bottom = innerHeight - 96;
+  return { left, top, right: Math.max(left + 200, right), bottom: Math.max(top + 200, bottom) };
+}
+/** 메모 하나를 빈 영역 가운데에 놓는 보기 (배율 1). */
+function centered(m: { x: number; y: number; w: number; h: number | null }) {
+  const f = free();
+  return {
+    zoom: 1,
+    x: (f.left + f.right) / 2 - m.x - m.w / 2,
+    y: (f.top + f.bottom) / 2 - m.y - (m.h ?? 172) / 2,
+  };
+}
+/** 홈: 오늘 메모가 모두 빈 영역에 들어오게 (배율은 최대 100%). */
+export function fit(memos: { x: number; y: number; w: number; h: number | null; torn: unknown }[]) {
+  const f = free();
+  const ms = memos.filter((m) => !m.torn);
+  if (!ms.length) return { x: f.left, y: f.top, zoom: 1 };
+  const x0 = Math.min(...ms.map((m) => m.x)),
+    y0 = Math.min(...ms.map((m) => m.y)),
+    x1 = Math.max(...ms.map((m) => m.x + m.w)),
+    y1 = Math.max(...ms.map((m) => m.y + (m.h ?? 172)));
+  const zoom = Math.max(
+    0.25,
+    Math.min(1, (f.right - f.left) / (x1 - x0), (f.bottom - f.top) / (y1 - y0)),
+  );
+  return {
+    zoom,
+    x: f.left + (f.right - f.left - (x1 - x0) * zoom) / 2 - x0 * zoom,
+    y: f.top - y0 * zoom + Math.max(0, (f.bottom - f.top - (y1 - y0) * zoom) / 2),
+  };
+}
+export function Board() {
+  const [prefs, preferences] = useState<Prefs>();
+  useEffect(() => {
+    api.prefs().then(preferences);
+  }, []);
+
+  const [offer, suggest] = useState<{ id: string; at: Date }>();
+  function propose(m: Memo) {
+    const now = new Date();
+    const t = times(m.md).find(
+      (n) =>
+        n > now.getHours() * 60 + now.getMinutes() + 5 &&
+        !m.asked?.includes(hh(n)),
+    );
+    if (t === undefined || (m.alarm && !m.alarm.fired)) return;
+    const at = new Date();
+    at.setHours(0, t - 5, 0, 0);
+    patch([{ id: m.id, asked: [...(m.asked ?? []), hh(t)] }]);
+    suggest({ id: m.id, at });
+  }
+  function focus(id: string, alarm = false) {
+    set((d) => {
+      if (!d) return d;
+      const m = d.memos.find((m) => m.id === id);
+      if (!m || m.torn) return d;
+      return { ...d, view: centered(m) };
+    });
+    requestAnimationFrame(() => {
+      const el =
+        document.querySelector('[data-id="' + CSS.escape(id) + '"]') ??
+        document.querySelector('[data-slot="' + CSS.escape(id) + '"]');
+      el?.classList.add("ringing");
+      setTimeout(() => el?.classList.remove("ringing"), alarm ? 10000 : 800);
+    });
+  }
+
+  const [day, set] = useState<Day>();
+  const past = !!day && day.day !== day.today;
+  const [settings, configure] = useState(false);
+  const [restoring, confirmRestore] = useState<string>();
+  const [cal, calendar] = useState<Calendar>({
+    days: [],
+    backups: [],
+    undo: false,
+  });
+  const [side, expand] = useState(innerWidth >= 960);
+  const [all, globalSearch] = useState(false);
+  const [query, find] = useState("");
+  const [hits, results] = useState<Hit[]>([]);
+  const [preparing, prepare] = useState(false);
+  const [flash, roll] = useState(false);
+  // 하루 넘기기 되살리기 버튼은 오늘 판을 한 번 고치면 숨긴다(#10).
+  const [touched, touch] = useState(false);
+  const markTouched = () => {
+    if (touched || !day) return;
+    localStorage.setItem("touched:" + day.today, "1");
+    touch(true);
+  };
+  useEffect(() => {
+    if (day) touch(localStorage.getItem("touched:" + day.today) === "1");
+  }, [day?.today]);
+  const ai = useAi(day?.today);
+  const [splitting, splitFor] = useState<string>();
+  async function reload() {
+    set(await load());
+    calendar(await api.calendar());
+  }
+  function glow(ids: string[]) {
+    select(ids);
+    setTimeout(() => select([]), 600);
+  }
+  const search = useRef<HTMLInputElement>(null);
+  const cursor = useRef(0);
+  async function go(date?: string, id?: string) {
+    edit(undefined);
+    select([]);
+    history.current = undoStack(redo);
+    redo.current = [];
+    const d = await load(date);
+    const m = d.memos.find((m) => m.id === id);
+    if (m) {
+      d.view = centered(m);
+      select([m.id]);
+    }
+    set(d);
+  }
+  async function action(op: string, date = "", id?: string) {
+    await api.archive(op, date, id);
+    configure(false);
+    await go();
+    calendar(await api.calendar());
+  }
+  useEffect(() => {
+    const events = [
+      api.on("settings", () => configure(true)),
+      api.on<Prefs>("preferences", preferences),
+      api.on<{ id: string; memo: string | null }>("alarm", (e) =>
+        focus(e.memo ?? e.id, true),
+      ),
+      api.on("day_changed", () => {
+        roll(true);
+        go();
+        setTimeout(() => roll(false), 800);
+      }),
+      api.on<string>("store_error", (msg) => Promise.reject(msg)),
+    ];
+    function resize() {
+      if (innerWidth < 960) expand(false);
+    }
+    addEventListener("resize", resize);
+    return () => {
+      events.forEach((p) => p.then((off) => off()));
+      removeEventListener("resize", resize);
+    };
+  }, []);
+  useEffect(() => {
+    if (day) api.calendar().then(calendar);
+  }, [day?.day, day?.memos.length, settings]);
+  useEffect(() => {
+    cursor.current = 0;
+    if (!query || !day) {
+      results([]);
+      return;
+    }
+    if (!all && day.memos.every((m) => m.md !== undefined)) {
+      results(
+        day.memos
+          .filter((m) => m.md.toLowerCase().includes(query.toLowerCase()))
+          .map((m) => ({ day: day.day, id: m.id, text: m.md })),
+      );
+      return;
+    }
+    let live = true;
+    // Q45: 색인을 다시 만들 때만 오래 걸린다. 0.3초 넘게 기다리면 "검색 준비 중…"을 보인다.
+    const slow = setTimeout(() => live && prepare(true), 300);
+    api
+      .search(query)
+      .then((r) => {
+        if (live) results(all ? r : r.filter((h) => h.day === day.day));
+      })
+      .finally(() => {
+        clearTimeout(slow);
+        if (live) prepare(false);
+      });
+    return () => {
+      live = false;
+      clearTimeout(slow);
+      prepare(false);
+    };
+  }, [query, all, day?.memos]);
+  const [editing, edit] = useState<{ id: string; start: number }>();
+  // 아무것도 안 쓰고 편집을 끝낸 새 메모는 남기지 않는다(#4). 편집기 저장이 끝난 뒤에 본다.
+  const latest = useRef(day);
+  latest.current = day;
+  const wasEditing = useRef<string>();
+  useEffect(() => {
+    const prev = wasEditing.current;
+    wasEditing.current = editing?.id;
+    if (!prev || prev === editing?.id) return;
+    const t = setTimeout(() => {
+      const m = latest.current?.memos.find((m) => m.id === prev);
+      if (
+        !m ||
+        m.kind !== "text" ||
+        m.md.replace(/^\s*[-*+] \[[ xX]?\]\s*$/gm, "").trim() ||
+        m.pinned ||
+        m.torn ||
+        m.alarm ||
+        latest.current?.day !== latest.current?.today
+      )
+        return;
+      api.remove(prev).then(() =>
+        set((d) => d && { ...d, memos: d.memos.filter((o) => o.id !== prev) }),
+      );
+    }, 400);
+    return () => clearTimeout(t);
+  }, [editing?.id]);
+  const [selected, select] = useState<string[]>([]);
+  const [lines, guide] = useState<Guide[]>([]);
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const redo = useRef<Step[]>([]);
+  const history = useRef<Step[]>(undoStack(redo));
+  const nudging = useRef<{ ids: string; at: number; now: Patch[] }>();
+  const pointer = useRef({ x: innerWidth / 2, y: innerHeight / 2 });
+  const v = day?.view ?? { x: 0, y: 0, zoom: 1 };
+  const z = v.zoom;
+  function point(x: number, y: number) {
+    return { x: (x - v.x) / z, y: (y - v.y) / z };
+  }
+  function view(next: Day["view"], save = true) {
+    set((d) => d && { ...d, view: next });
+    if (save && !past) api.view(next);
+  }
+  function zoom(n: number, x = innerWidth / 2, y = innerHeight / 2) {
+    n = Math.min(2, Math.max(0.25, n));
+    const at = point(x, y);
+    view({ x: x - at.x * n, y: y - at.y * n, zoom: n });
+  }
+  function changed(m: Memo) {
+    markTouched();
+    propose(m);
+    set(
+      (d) => d && { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) },
+    );
+  }
+  async function create(at: Point, kind = "text", payload?: unknown, todo = false) {
+    if (past) throw Error();
+    markTouched();
+    const start = performance.now();
+    let m = await api.create(at, kind, payload);
+    if (todo) {
+      const blocks = [{ type: "checkListItem", props: { checked: false }, content: [], children: [] }] as Block[];
+      m = await api.save(m, blocks, "- [ ] ");
+    }
+    set((d) => d && { ...d, memos: [...d.memos, m] });
+    if (payload && kind === "text") propose(m);
+    if (payload === undefined) edit({ id: m.id, start });
+    return m;
+  }
+  async function patch(changes: Patch[]) {
+    if (!past) markTouched();
+    await api.layout(changes);
+    const byId = new Map(changes.map((c) => [c.id, c]));
+    set(
+      (d) =>
+        d && {
+          ...d,
+          memos: d.memos.map((m) =>
+            byId.has(m.id) ? { ...m, ...byId.get(m.id) } : m,
+          ),
+        },
+    );
+  }
+  async function remove(ids: string[]) {
+    const gone = async () => {
+      for (const id of ids) await api.remove(id);
+      set(
+        (d) =>
+          d && { ...d, memos: d.memos.filter((m) => !ids.includes(m.id)) },
+      );
+    };
+    await gone();
+    history.current.push(
+      reversible(gone, async () => {
+        for (const id of ids) await api.restore(id);
+        set(await load());
+      }),
+    );
+    select([]);
+  }
+  async function duplicate(ids: string[]) {
+    const made: Memo[] = [];
+    for (const m of day!.memos.filter((m) => ids.includes(m.id))) {
+      if (m.kind === "image" || !m.blocks) continue;
+      const at = { x: m.x + 24, y: m.y + 24 };
+      const payload =
+        m.kind === "file" ? m.file?.path : m.kind === "link" ? m.url : "";
+      let c = await api.create(at, m.kind, payload);
+      if (m.kind === "text") c = await api.save(c, m.blocks, m.md);
+      const look = { id: c.id, color: m.color, w: m.w, h: m.h };
+      await api.layout([look]);
+      made.push({ ...c, ...look });
+    }
+    if (!made.length) return;
+    const ids2 = made.map((m) => m.id);
+    set((d) => d && { ...d, memos: [...d.memos, ...made] });
+    select(ids2);
+    history.current.push(
+      reversible(
+        async () => {
+          for (const id of ids2) await api.restore(id);
+          set(await load());
+        },
+        async () => {
+          for (const id of ids2) await api.remove(id);
+          set(
+            (d) =>
+              d && {
+                ...d,
+                memos: d.memos.filter((m) => !ids2.includes(m.id)),
+              },
+          );
+        },
+      ),
+    );
+  }
+  async function nudge(dx: number, dy: number) {
+    const ms = day!.memos.filter((m) => selected.includes(m.id) && !m.torn);
+    if (!ms.length) return;
+    const key = ms.map((m) => m.id).join();
+    const now = ms.map((m) => ({ id: m.id, x: m.x + dx, y: m.y + dy }));
+    await patch(now);
+    const last = nudging.current;
+    if (last && last.ids === key && performance.now() - last.at < 800) {
+      last.at = performance.now();
+      last.now = now;
+      return;
+    }
+    const old = ms.map(({ id, x, y }) => ({ id, x, y }));
+    const n = { ids: key, at: performance.now(), now };
+    nudging.current = n;
+    history.current.push(
+      reversible(
+        () => patch(n.now),
+        () => patch(old),
+      ),
+    );
+  }
+  useEffect(() => {
+    load().then(set);
+    const p = api.on<Memo>("memo_changed", (m) =>
+      set((d) =>
+        d && d.day === d.today
+          ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) }
+          : d,
+      ),
+    );
+    function outside(e: PointerEvent) {
+      if (
+        !(e.target as Element).closest(
+          ".edit,.bn-container,[data-portal],.mantine-Popover-dropdown",
+        )
+      )
+        edit(undefined);
+    }
+    const resize = () => set((d) => d && { ...d });
+    addEventListener("resize", resize);
+    addEventListener("pointerdown", outside, true);
+    return () => {
+      p.then((off) => off());
+      removeEventListener("resize", resize);
+      removeEventListener("pointerdown", outside, true);
+    };
+  }, []);
+  useEffect(() => {
+    const p = api.drop(async (paths, at) => {
+      if (past) return;
+      const a = point(at.x, at.y);
+      for (const path of paths) {
+        const m = await create(a, "file", path);
+        a.x += m.w + 24;
+      }
+    });
+    return () => {
+      p.then((off) => off());
+    };
+  }, [v, past]);
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        globalSearch(e.shiftKey);
+        if (e.shiftKey) expand(true);
+        else if (past) go();
+        search.current?.focus();
+        search.current?.select();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (!editing && !query) select([]);
+        edit(undefined);
+        configure(false);
+        find("");
+        globalSearch(false);
+      }
+      if (past) return;
+      if (e.ctrlKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        // Ctrl+Shift+N: 체크박스 한 줄로 시작하는 할 일 메모.
+        create(
+          point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z),
+          "text",
+          undefined,
+          e.shiftKey,
+        );
+      }
+      if (e.ctrlKey && (e.key === "0" || e.key === "=" || e.key === "+" || e.key === "-")) {
+        e.preventDefault();
+        if (e.key === "0") view(fit(day!.memos));
+        else zoom(z + (e.key === "-" ? -0.1 : 0.1));
+        return;
+      }
+      if (editing || (e.target as Element)?.closest?.("input,textarea")) return;
+      const k = e.key.toLowerCase();
+      if (e.ctrlKey && k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        const step = history.current.pop();
+        step?.().then((back) => back && redo.current.push(back));
+        return;
+      }
+      if (e.ctrlKey && (k === "y" || (k === "z" && e.shiftKey))) {
+        e.preventDefault();
+        const step = redo.current.pop();
+        step?.().then((back) => back && Array.prototype.push.call(history.current, back));
+        return;
+      }
+      if (e.ctrlKey && k === "a") {
+        e.preventDefault();
+        select(day!.memos.filter((m) => !m.torn).map((m) => m.id));
+        return;
+      }
+      if (e.ctrlKey && k === "d") {
+        e.preventDefault();
+        if (selected.length) duplicate(selected);
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "F2") && selected.length === 1) {
+        e.preventDefault();
+        edit({ id: selected[0], start: performance.now() });
+        return;
+      }
+      const arrows: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      if (arrows[e.key] && selected.length) {
+        e.preventDefault();
+        const step = e.shiftKey ? 40 : 8;
+        nudge(arrows[e.key][0] * step, arrows[e.key][1] * step);
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && selected.length)
+        remove(selected);
+      // 숫자 1~8: 고른 메모의 색(메뉴의 색 순서와 같다).
+      const n = Number(e.key);
+      if (!e.ctrlKey && !e.altKey && n >= 1 && n <= colors.length && selected.length) {
+        e.preventDefault();
+        const color = colors[n - 1];
+        const old = day!.memos
+          .filter((m) => selected.includes(m.id))
+          .map((m) => ({ id: m.id, color: m.color }));
+        const next = old.map((o) => ({ id: o.id, color }));
+        patch(next).then(() =>
+          history.current.push(
+            reversible(
+              () => patch(next),
+              () => patch(old),
+            ),
+          ),
+        );
+      }
+    }
+    async function paste(e: ClipboardEvent) {
+      if (editing || (e.target as Element)?.closest?.("input,textarea")) return;
+      if (past) return;
+      const data = e.clipboardData;
+      if (!data) return;
+      const image = Array.from(data.files).find((f) =>
+        f.type.startsWith("image/"),
+      );
+      const t = data.getData("text/plain");
+      if (!t && !image) return;
+      e.preventDefault();
+      const a = point(pointer.current.x, pointer.current.y);
+      await create(
+        a,
+        pasteKind(t, !!image),
+        image ? Array.from(new Uint8Array(await image.arrayBuffer())) : t,
+      );
+    }
+    function wheel(e: WheelEvent) {
+      if (
+        !(e.target as Element).closest("main") ||
+        (e.target as Element).closest(".edit, aside")
+      )
+        return;
+      const content = (e.target as Element).closest(".memo-body");
+      if (!e.ctrlKey && content && content.scrollHeight > content.clientHeight)
+        return;
+      e.preventDefault();
+      if (e.ctrlKey)
+        zoom(z * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
+      else view({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY });
+    }
+    addEventListener("keydown", key);
+    addEventListener("paste", paste);
+    addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      removeEventListener("keydown", key);
+      removeEventListener("paste", paste);
+      removeEventListener("wheel", wheel);
+    };
+  });
+  const pending = useRef(new Set<string>());
+  const edges = new Set<string>();
+  const nearby = (day?.memos ?? []).filter((m) => {
+    if (m.torn && !past) return false;
+    const x = m.x * z + v.x,
+      y = m.y * z + v.y,
+      w = m.w * z,
+      h = (m.h ?? 172) * z;
+    if (x + w < 0) edges.add("left");
+    if (x > innerWidth) edges.add("right");
+    if (y + h < 48) edges.add("top");
+    if (y > innerHeight) edges.add("bottom");
+    return (
+      m.id === editing?.id ||
+      (x + w >= -innerWidth &&
+        x <= innerWidth * 2 &&
+        y + h >= -innerHeight &&
+        y <= innerHeight * 2)
+    );
+  });
+  useEffect(() => {
+    if (!day) return;
+    const ids = nearby
+      .filter((m) => !m.blocks && !pending.current.has(m.id))
+      .map((m) => m.id);
+    if (!ids.length) return;
+    ids.forEach((id) => pending.current.add(id));
+    api
+      .bodies(day.day, ids)
+      .then(async (rows) => {
+        if (day.day === day.today) await sync(rows);
+        const map = new Map(rows.map((m) => [m.id, m]));
+        set((d) =>
+          d?.day === day.day
+            ? {
+                ...d,
+                memos: d.memos.map((m) =>
+                  !m.blocks && map.has(m.id) ? { ...map.get(m.id)!, ...m } : m,
+                ),
+              }
+            : d,
+        );
+      })
+      .finally(() => ids.forEach((id) => pending.current.delete(id)));
+  });
+  if (!day) return null;
+  const visible = nearby.filter((m) => m.blocks);
+  /** 누른 메모를 맨 앞으로(back이면 맨 뒤로). 내용을 고친 게 아니라 하루 넘기기 되돌리기 버튼은 그대로 둔다. */
+  function order(ids: string[], back = false) {
+    if (past || !ids.length) return;
+    const rest = day!.memos.filter((m) => !ids.includes(m.id)).sort((a, b) => a.z - b.z);
+    const mine = day!.memos.filter((m) => ids.includes(m.id)).sort((a, b) => a.z - b.z);
+    const top = rest.reduce((n, m) => Math.max(n, m.z), 0);
+    if (!back && mine.every((m) => m.z > top)) return;
+    const seq = back ? [...mine, ...rest] : [...rest, ...mine];
+    const changes = seq
+      .map((m, i) => ({ id: m.id, z: i + 1 }))
+      .filter((c) => day!.memos.find((m) => m.id === c.id)!.z !== c.z);
+    api.layout(changes).catch(() => {});
+    const byId = new Map(changes.map((c) => [c.id, c.z]));
+    set(
+      (d) =>
+        d && {
+          ...d,
+          memos: d.memos.map((m) => (byId.has(m.id) ? { ...m, z: byId.get(m.id)! } : m)),
+        },
+    );
+  }
+  function down(e: React.PointerEvent<HTMLElement>) {
+    const target = e.target as Element;
+    if (
+      e.button ||
+      (!target.closest(".grip") && target.closest("a,button,label,.edit,form,.menu"))
+    )
+      return;
+    const el = target.closest("article");
+    const m = visible.find((m) => m.id === el?.dataset.id);
+    if (past && m) return;
+    const x = e.clientX,
+      y = e.clientY,
+      root = e.currentTarget;
+    if (!m && e.shiftKey) {
+      // Shift+빈 곳 끌기: 상자에 걸친 메모를 고른다(Ctrl도 누르면 지금 고른 것에 더한다).
+      const keep = e.ctrlKey ? selected : [];
+      const nodes = Array.from(root.querySelectorAll<HTMLElement>("main article[data-id]"));
+      const pick = (p: PointerEvent | React.PointerEvent) => {
+        const r = {
+          x: Math.min(x, p.clientX),
+          y: Math.min(y, p.clientY),
+          w: Math.abs(p.clientX - x),
+          h: Math.abs(p.clientY - y),
+        };
+        setBox(r);
+        const hit = nodes
+          .filter((n) => {
+            const b = n.getBoundingClientRect();
+            return b.left < r.x + r.w && b.right > r.x && b.top < r.y + r.h && b.bottom > r.y;
+          })
+          .map((n) => n.dataset.id!);
+        select([...new Set([...keep, ...hit])]);
+      };
+      const move = (p: PointerEvent) => pick(p);
+      const up = () => {
+        removeEventListener("pointermove", move);
+        setBox(null);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up, { once: true });
+      addEventListener("pointercancel", up, { once: true });
+      return;
+    }
+    if (m && (e.shiftKey || e.ctrlKey)) {
+      select(
+        selected.includes(m.id)
+          ? selected.filter((i) => i !== m.id)
+          : [...selected, m.id],
+      );
+      return;
+    }
+    const size = !!target.closest(".grip");
+    const ids = m ? (!size && selected.includes(m.id) ? selected : [m.id]) : [];
+    select(ids);
+    order(ids);
+    const active = day!.memos.filter((a) => ids.includes(a.id));
+    const rects = new Map(
+      Array.from(root.querySelectorAll("article")).map((a) => [
+        a.dataset.id,
+        a,
+      ]),
+    );
+    const height = (a: Memo) => rects.get(a.id)?.offsetHeight ?? a.h ?? 172;
+    const others = visible
+      .filter((a) => !ids.includes(a.id))
+      .map((a) => ({ x: a.x, y: a.y, w: a.w, h: height(a) }));
+    const h = m ? height(m) : 0;
+    const offset = m
+      ? { x: point(x, y).x - m.x, y: point(x, y).y - m.y }
+      : { x: 0, y: 0 };
+    let preview = false,
+      out = false,
+      moved = false,
+      changes: Patch[] = [],
+      next = v;
+    const capture = el ?? root;
+    if (e.isTrusted) capture.setPointerCapture(e.pointerId);
+    function move(p: PointerEvent) {
+      const dx = (p.clientX - x) / z,
+        dy = (p.clientY - y) / z;
+      if (!moved && Math.hypot(dx, dy) * z < 4) return;
+      moved = true;
+      if (m && !size) dropTime(p.clientX, p.clientY);
+      if (!m) {
+        next = { ...v, x: v.x + dx * z, y: v.y + dy * z };
+        view(next, false);
+        return;
+      }
+      const outside =
+        p.clientX < 0 ||
+        p.clientX > innerWidth ||
+        p.clientY < 0 ||
+        p.clientY > innerHeight;
+      if (!size && ids.length === 1 && outside) {
+        if (m.file && target.closest(".memo-body")) {
+          stop();
+          api.dragFile(m.id).then((r) => {
+            if (
+              r.result.toLowerCase() === "cancel" ||
+              r.result.toLowerCase() === "canceled"
+            )
+              api.drag(m.id, "out", p.clientX, p.clientY, offset.x, offset.y);
+          });
+          return;
+        }
+        preview = out = true;
+        api.drag(m.id, "preview", p.clientX, p.clientY, offset.x, offset.y);
+        return;
+      }
+      if (out) {
+        api.drag(m.id, "hide");
+        out = false;
+      }
+      const r = snap(
+        { x: m.x + dx, y: m.y + dy, w: m.w, h },
+        others,
+        z,
+        p.altKey,
+      );
+      guide(size ? [] : r.guides);
+      changes = active.map((a) => {
+        const node = rects.get(a.id);
+        const delta = size
+          ? {
+              w: Math.min(1600, Math.max(160, m.w + dx)),
+              h: Math.max(64, Math.min(2400, h + dy)),
+            }
+          : { x: a.x + r.x - m.x, y: a.y + r.y - m.y };
+        if (node) {
+          node.classList.add("moving");
+          if ("w" in delta) {
+            node.style.width = delta.w + "px";
+            node.style.height = delta.h + "px";
+          } else
+            node.style.transform =
+              "translate(" + (r.x - m.x) + "px," + (r.y - m.y) + "px)";
+        }
+        return { id: a.id, ...delta };
+      });
+    }
+    function stop() {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", cancel);
+      guide([]);
+      for (const a of active) {
+        const n = rects.get(a.id);
+        if (n) {
+          n.classList.remove("moving");
+          n.style.transform = "";
+          n.style.width = a.w + "px";
+          n.style.height = a.h ? a.h + "px" : "";
+        }
+      }
+    }
+    function cancel() {
+      stop();
+      if (m && preview) api.drag(m.id, "cancel");
+      if (!m) view(v, false);
+    }
+    async function end(p: PointerEvent) {
+      if (!moved) {
+        stop();
+        return;
+      }
+      if (!m) {
+        stop();
+        view(next);
+        return;
+      }
+      if (!size && dropTime(p.clientX, p.clientY, m)) {
+        if (preview) api.drag(m.id, "cancel");
+        stop();
+        return;
+      }
+      if (preview)
+        api.drag(
+          m.id,
+          out ? "out" : "cancel",
+          p.clientX,
+          p.clientY,
+          offset.x,
+          offset.y,
+        );
+      if (out || !changes.length) {
+        stop();
+        return;
+      }
+      const old = active.map(({ id, x, y, w, h }) => ({ id, x, y, w, h }));
+      removeEventListener("pointermove", move);
+      try {
+        await patch(changes);
+        const done = changes;
+        history.current.push(
+          reversible(
+            () => patch(done),
+            () => patch(old),
+          ),
+        );
+      } finally {
+        stop();
+      }
+    }
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", end, { once: true });
+    addEventListener("pointercancel", cancel, { once: true });
+  }
+  return (
+    <>
+      <Title day={day.day}>
+        {past && (
+          <button style={{ width: "auto" }} onClick={() => go()}>
+            오늘로 돌아가기
+          </button>
+        )}
+        {cal.undo && !past && !touched && (
+          <button
+            style={{ width: "auto" }}
+            title="새벽에 보관함으로 간 어제 메모를 어제 자리 그대로 다시 꺼내 와요"
+            onClick={() => action("undo")}
+          >
+            어제 판 되살리기
+          </button>
+        )}
+        <label className="search ui-body">
+          <Search />
+          <input
+            ref={search}
+            placeholder={all ? "모든 날에서 찾기" : "오늘 판에서 찾기"}
+            value={query}
+            onChange={(e) => find(e.target.value)}
+            aria-busy={preparing}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && hits.length) {
+                const h = hits[cursor.current++ % hits.length];
+                if (h.day !== day.day) go(h.day, h.id);
+                else {
+                  const m = day.memos.find((m) => m.id === h.id);
+                  if (m) {
+                    view(centered(m));
+                    select([m.id]);
+                  }
+                }
+              }
+            }}
+          />
+          {preparing ? (
+            <span className="preparing ui-label">검색 준비 중…</span>
+          ) : (
+            query &&
+            !all && (
+              <span className="preparing ui-label">
+                {hits.length ? hits.length + "개" : "없음"}
+              </span>
+            )
+          )}
+        </label>
+        <button aria-label="설정" onClick={() => configure(!settings)}>
+          <Settings />
+        </button>
+      </Title>
+      <Idle />
+      {!past && (
+        <Schedule
+          start={prefs?.start}
+          end={prefs?.end}
+          day={day}
+          focus={focus}
+        />
+      )}
+      {!past && !splitting && (
+        <Band
+          data={ai.tidy}
+          setData={ai.setTidy}
+          reload={reload}
+          history={history}
+          glow={glow}
+        />
+      )}
+      {splitting && !past && (
+        <SplitPanel
+          id={splitting}
+          close={() => splitFor(undefined)}
+          reload={reload}
+          history={history}
+          glow={glow}
+        />
+      )}
+      {offer && !past && (
+        <div className="offer ui-label">
+          <button
+            onClick={() => {
+              patch([
+                {
+                  id: offer.id,
+                  alarm: { at: offer.at.toISOString(), fired: false },
+                },
+              ]);
+              suggest(undefined);
+            }}
+          >
+            {offer.at.toTimeString().slice(0, 5)}에 알림 걸기
+          </button>
+          <button onClick={() => suggest(undefined)}>
+            <X />
+          </button>
+        </div>
+      )}
+      <Archive
+        data={cal}
+        day={day}
+        go={go}
+        open={side}
+        toggle={() => expand(!side)}
+        hits={all && query ? hits : undefined}
+      />
+      {settings && (
+        <section className="panel settings ui-body">
+          <b>설정</b>
+          {prefs && <Preferences p={prefs} set={preferences} />}
+          <AiPrefs />
+          {cal.backups.length > 0 && <b className="ui-label">백업에서 되돌리기</b>}
+          {restoring ? (
+            <div className="confirm">
+              <span>
+                {restoring.replace("-복원전", " (복원 직전)")} 상태로 돌아가요.
+                지금 상태는 따로 백업해 둬요.
+              </span>
+              <div className="row">
+                <button onClick={() => confirmRestore(undefined)}>취소</button>
+                <button
+                  className="primary"
+                  onClick={() => {
+                    const d = restoring;
+                    confirmRestore(undefined);
+                    action("restore", d);
+                  }}
+                >
+                  복원하기
+                </button>
+              </div>
+            </div>
+          ) : (
+            cal.backups.map((d) => (
+              <button key={d} onClick={() => confirmRestore(d)}>
+                {d.replace("-복원전", " (복원 직전)")}
+              </button>
+            ))
+          )}
+        </section>
+      )}
+      <main
+        className={flash ? "roll" : ""}
+        style={{
+          backgroundPosition: v.x + "px " + v.y + "px",
+          backgroundSize: 28 * z + "px " + 28 * z + "px",
+        }}
+        onPointerMove={(e) =>
+          (pointer.current = { x: e.clientX, y: e.clientY })
+        }
+        onPointerDown={down}
+        onDoubleClick={(e) => {
+          if (!past && e.target === e.currentTarget)
+            create(point(e.clientX, e.clientY));
+        }}
+      >
+        {!day.memos.length && !past && (
+          <span className="empty ui-body">
+            빈 곳을 더블클릭해 첫 메모를 남겨 보세요
+          </span>
+        )}
+        <div
+          style={{
+            transformOrigin: "0 0",
+            transform:
+              "translate(" + v.x + "px," + v.y + "px) scale(" + z + ")",
+          }}
+        >
+          {visible.map((m) => (
+            <Card
+              key={m.id}
+              m={m}
+              past={past ? day.day : undefined}
+              bring={() => action("bring", day.day, m.id)}
+              selected={
+                selected.includes(m.id) ||
+                hits.some((h) => h.id === m.id && h.day === day.day)
+              }
+              patch={(c) => patch([{ id: m.id, ...c }])}
+              back={() => order([m.id], true)}
+              remove={() => remove([m.id])}
+              start={editing?.id === m.id ? editing.start : undefined}
+              edit={() => edit({ id: m.id, start: performance.now() })}
+              changed={changed}
+              split={
+                ai.ready && m.pasted && m.md.length > 500
+                  ? () => splitFor(m.id)
+                  : undefined
+              }
+            />
+          ))}
+        </div>
+        {box && (
+          <div
+            className="marquee"
+            style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+          />
+        )}
+        {lines.map((l) => (
+          <i
+            key={l.axis}
+            className={"guide " + l.axis}
+            style={
+              l.axis === "x"
+                ? { left: l.at * z + v.x }
+                : { top: l.at * z + v.y }
+            }
+          >
+            {l.gap ? "24" : ""}
+          </i>
+        ))}
+        {Array.from(edges).map((e) => (
+          <i
+            key={e}
+            className="edge"
+            style={{
+              [e]: e === "top" ? 50 : 2,
+              ...(["top", "bottom"].includes(e)
+                ? { left: "50%" }
+                : { top: "50%" }),
+            }}
+          />
+        ))}
+      </main>
+      <nav className="panel ui-label">
+        <button
+          aria-label="홈으로"
+          onClick={() => view(fit(day.memos))}
+        >
+          <Home />
+        </button>
+        <button aria-label="축소" onClick={() => zoom(z - 0.1)}>
+          <Minus />
+        </button>
+        {Math.round(z * 100)}%
+        <button aria-label="확대" onClick={() => zoom(z + 0.1)}>
+          <Plus />
+        </button>
+        <button
+          disabled={past}
+          onClick={() =>
+            create(point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z))
+          }
+        >
+          <Plus />새 메모
+        </button>
+      </nav>
+    </>
+  );
+}

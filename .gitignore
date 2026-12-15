@@ -1,0 +1,16 @@
+node_modules/
+target/
+dist/
+out/
+.vs/
+.vscode/
+*.log
+*.user
+.DS_Store
+
+spikes/**/.data/
+spikes/**/node_modules/
+spikes/**/target/
+dist/
+.data/
+src-tauri/gen/
