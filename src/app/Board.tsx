@@ -791,16 +791,13 @@ export function Board() {
             ? /auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth
             : /auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight;
           if (!can) continue;
-          const pos = across ? el.scrollLeft : el.scrollTop;
-          const max = across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
-          if ((d < 0 && pos > 0) || (d > 0 && pos < max - 1)) {
-            if (across && e.shiftKey && !e.deltaX) {
-              // Shift+휠은 브라우저가 가로로 바꿔 주지 않을 수 있어 직접 옮긴다.
-              e.preventDefault();
-              el.scrollLeft += d;
-            }
-            return;
+          // 스크롤할 수 있는 메모 위에서는 끝까지 가도 판으로 넘기지 않는다(판은 메모 밖에서 움직인다).
+          if (across && e.shiftKey && !e.deltaX) {
+            // Shift+휠은 브라우저가 가로로 바꿔 주지 않을 수 있어 직접 옮긴다.
+            e.preventDefault();
+            el.scrollLeft += d;
           }
+          return;
         }
       }
       e.preventDefault();
@@ -912,11 +909,13 @@ export function Board() {
       y = e.clientY,
       root = e.currentTarget;
     // 빈 곳 끌기: 설정이 "판 이동"이면 Shift로 상자 선택, "상자 선택"이면 Space·가운데 버튼으로 판 이동.
+    // 빈 곳 끌기: "판 이동"이면 Ctrl+끌기로 상자 선택, "상자 선택"이면 그냥 끌기가 상자(Space·가운데 버튼은 판 이동).
     const boxing =
-      !m && !middle && (prefs?.drag === "select" ? !space.current : e.shiftKey);
+      !m && !middle && (prefs?.drag === "select" ? !space.current : e.ctrlKey);
     if (boxing) {
       // Shift+빈 곳 끌기: 상자에 걸친 메모를 고른다(Ctrl도 누르면 지금 고른 것에 더한다).
-      const keep = e.ctrlKey ? selected : [];
+      // Shift를 같이 누르면 지금 고른 것에 더한다.
+      const keep = e.shiftKey ? selected : [];
       const nodes = Array.from(root.querySelectorAll<HTMLElement>("main article[data-id]"));
       const pick = (p: PointerEvent | React.PointerEvent) => {
         const r = {
@@ -944,7 +943,7 @@ export function Board() {
       addEventListener("pointercancel", up, { once: true });
       return;
     }
-    if (m && (e.shiftKey || e.ctrlKey)) {
+    if (m && e.ctrlKey) {
       select(
         selected.includes(m.id)
           ? selected.filter((i) => i !== m.id)
@@ -961,6 +960,9 @@ export function Board() {
           ? selected
           : [m.id]
         : [];
+    // Shift+누르기: 끌지 않고 떼면 선택에 넣고 빼기, 끌면 가로·세로 한 방향으로만 옮긴다.
+    const before = selected;
+    const shiftDown = e.shiftKey && !!m && !frame;
     select(ids);
     order(ids);
     const active = day!.memos.filter((a) => ids.includes(a.id));
@@ -1021,13 +1023,19 @@ export function Board() {
         api.drag(m.id, "hide");
         out = false;
       }
+      // Shift를 누르는 동안은 많이 움직인 쪽(가로 또는 세로) 한 방향으로만 옮긴다.
+      const lock = !size && p.shiftKey ? (Math.abs(dx) >= Math.abs(dy) ? "x" : "y") : "";
       const r = snap(
-        { x: m.x + dx, y: m.y + dy, w: m.w, h },
+        { x: m.x + (lock === "y" ? 0 : dx), y: m.y + (lock === "x" ? 0 : dy), w: m.w, h },
         others,
         z,
         p.altKey,
       );
-      guide(size ? [] : r.guides);
+      if (lock === "x") r.y = m.y;
+      if (lock === "y") r.x = m.x;
+      // 고정한 축의 가이드선은 지운다(세로로만 움직이면 가로 맞춤선만 남긴다).
+      const guides = lock ? r.guides.filter((g) => g.axis === lock) : r.guides;
+      guide(size ? [] : guides);
       changes = active.map((a) => {
         const node = rects.get(a.id);
         const width = (w: number) => Math.min(1600, Math.max(160, w));
@@ -1089,6 +1097,10 @@ export function Board() {
     async function end(p: PointerEvent) {
       if (!moved) {
         stop();
+        if (shiftDown && m)
+          select(
+            before.includes(m.id) ? before.filter((i) => i !== m.id) : [...before, m.id],
+          );
         return;
       }
       if (!m) {

@@ -11,7 +11,7 @@ export function Shortcuts({ drag, close }: { drag: "pan" | "select"; close: () =
         ["Ctrl+Shift+N", "할 일 메모"],
         ["Ctrl+V", "글·이미지·링크 붙여넣기"],
         drag === "select" ? ["빈 곳 끌기", "상자로 고르기"] : ["빈 곳 끌기", "판 이동"],
-        drag === "select" ? ["Space+끌기 · 가운데 버튼", "판 이동"] : ["Shift+빈 곳 끌기", "상자로 고르기"],
+        drag === "select" ? ["Space+끌기 · 가운데 버튼", "판 이동"] : ["Ctrl+빈 곳 끌기", "상자로 고르기"],
         ["휠 · Ctrl+휠", "판 이동 · 확대/축소"],
         ["Ctrl+0", "오늘 메모 모두 보기"],
         ["Ctrl+= · Ctrl+-", "확대 · 축소"],
@@ -29,7 +29,8 @@ export function Shortcuts({ drag, close }: { drag: "pan" | "select"; close: () =
         ["1 ~ 8", "색 바꾸기"],
         ["Delete", "지우기"],
         ["Ctrl+Z · Ctrl+Y", "되돌리기 · 다시 하기"],
-        ["Alt+끌기", "자석 없이 옮기기"],
+        ["Alt+끌기 · Shift+끌기", "자석 없이 · 가로·세로로만 옮기기"],
+        ["Ctrl+누르기 · Shift+누르기", "선택에 넣고 빼기"],
       ],
     ],
     [

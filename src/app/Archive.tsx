@@ -19,7 +19,7 @@ export function Archive({
   hits?: Hit[];
 }) {
   const [offset, move] = useState(0);
-  const width = useWidth("archive", 232, 200, 420);
+  const width = useWidth("archive", 232, 232, 420);
   const d = new Date(day.day + "T12:00");
   const first = new Date(d.getFullYear(), d.getMonth() + offset, 1);
   const end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();

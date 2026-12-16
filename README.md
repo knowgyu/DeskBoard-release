@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.2.0)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.2.1)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
@@ -77,7 +77,8 @@
 | `Esc` | 편집·검색 끝내기, 선택 풀기 |
 | `Delete` · `Backspace` | 고른 메모 지우기 |
 | `Ctrl+Z` · `Ctrl+Y` | 되돌리기 · 다시 하기 |
-| `Ctrl+A` · `Shift`+빈 곳 끌기 | 모두 고르기 · 상자로 고르기 |
+| `Ctrl+A` · `Ctrl`+빈 곳 끌기 | 모두 고르기 · 상자로 고르기 |
+| `Shift`+메모 끌기 | 가로나 세로 한 방향으로만 옮기기 |
 | `Ctrl+D` · `Ctrl+C` | 복제 · 복사 (이미지가 든 메모는 이미지로 복사돼 카톡·Notion에 바로 붙여넣기) |
 | `Ctrl+G` · `Ctrl+Shift+G` | 고른 메모 묶기 · 묶음 풀기 |
 | 방향키 (`Shift`와 함께면 크게) | 고른 메모 옮기기 |

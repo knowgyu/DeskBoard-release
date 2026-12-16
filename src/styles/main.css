@@ -143,6 +143,10 @@ article {
   gap: var(--space-1);
   min-height: 16px;
 }
+.memo-body,
+.memo-body pre {
+  overscroll-behavior: contain;
+}
 .memo-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -520,6 +524,10 @@ article.moving {
 }
 .archive .row {
   justify-content: flex-start;
+  white-space: nowrap;
+}
+.archive .row > * {
+  flex-shrink: 0;
 }
 .archive .row .fold {
   margin-left: auto;
@@ -1107,4 +1115,12 @@ article.edit .stamp {
 }
 .group-off:hover {
   background: var(--surface-hover);
+}
+/* 달력 머리줄은 패널이 가장 좁아도(232px) 한 줄에 들어간다. */
+.archive .row button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
 }

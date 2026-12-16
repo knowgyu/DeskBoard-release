@@ -63,7 +63,7 @@ export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
           value={p.drag}
           onChange={(e) => change({ drag: e.target.value as Prefs["drag"] })}
         >
-          <option value="pan">판 이동 (Shift: 상자 선택)</option>
+          <option value="pan">판 이동 (Ctrl+끌기: 상자 선택)</option>
           <option value="select">상자 선택 (Space: 판 이동)</option>
         </select>
       </label>
