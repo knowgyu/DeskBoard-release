@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Calendar, Hit } from "../ipc";
-import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
+import { ChevronLeft, ChevronRight, CalendarDays, ChevronUp, ChevronDown } from "lucide-react";
 import { Resizer, useWidth } from "./Resizer";
 import type { Day } from "../model";
 export function Archive({
@@ -35,23 +35,31 @@ export function Archive({
       style={open ? { width: width.width } : undefined}
     >
       {open && <Resizer side="right" width={width} />}
-      <div className="row">
-        <button aria-label="지난 판" onClick={toggle}>
+      {open ? (
+        <div className="row">
+          <CalendarDays className="lead" />
+          <b className="ui-title">{first.getMonth() + 1}월</b>
+          {first.getFullYear()}
+          <button aria-label="이전 달" onClick={() => move(offset - 1)}>
+            <ChevronLeft />
+          </button>
+          <button aria-label="다음 달" onClick={() => move(offset + 1)}>
+            <ChevronRight />
+          </button>
+          <button className="fold" aria-label="지난 판 접기" title="접기" onClick={toggle}>
+            <ChevronUp />
+          </button>
+        </div>
+      ) : (
+        // 접으면 머리줄만 남는다.
+        <button className="folded" aria-label="지난 판" onClick={toggle}>
           <CalendarDays />
+          <span>
+            {d.getMonth() + 1}월 {d.getDate()}일 ({"일월화수목금토"[d.getDay()]})
+          </span>
+          <ChevronDown />
         </button>
-        {open && (
-          <>
-            <b className="ui-title">{first.getMonth() + 1}월</b>
-            {first.getFullYear()}
-            <button onClick={() => move(offset - 1)}>
-              <ChevronLeft />
-            </button>
-            <button onClick={() => move(offset + 1)}>
-              <ChevronRight />
-            </button>
-          </>
-        )}
-      </div>
+      )}
       {open && (
         <>
           <div className="month">

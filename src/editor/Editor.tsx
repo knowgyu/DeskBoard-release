@@ -14,7 +14,8 @@ import { filterSuggestionItems } from "@blocknote/core";
 import "@blocknote/mantine/style.css";
 import type { Block, Memo } from "../model";
 import { api } from "../ipc";
-import { first } from "./Entry";
+import { lines } from "./Entry";
+import { copyImage } from "../app/clip";
 
 import "./editor.css";
 const keys = [
@@ -46,7 +47,7 @@ export default function Editor({
   const editor = useCreateBlockNote({
     dictionary: ko,
     initialContent: draft
-      ? [first(draft) as any]
+      ? (lines(draft) as any)
       : memo.blocks.length
         ? (memo.blocks as any)
         : undefined,
@@ -71,7 +72,7 @@ export default function Editor({
   }
   useEffect(() => {
     if (draft) {
-      editor.setTextCursorPosition(editor.document[0], "end");
+      editor.setTextCursorPosition(editor.document[editor.document.length - 1], "end");
       dirty.current = true;
       timer.current = window.setTimeout(flush, 700);
     }
@@ -114,7 +115,27 @@ export default function Editor({
   }, []);
   /** "```" 또는 "```bash" 줄에서 Enter: 그 줄을 코드 블록으로 바꾸고 커서를 블록 안에 둔다. */
   function fence(e: React.KeyboardEvent) {
-    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey) return;
+    // 코드 블록이 맨 위(맨 아래)면 위(아래) 방향키로 블록 밖에 새 줄을 만든다.
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const pos = editor.getTextCursorPosition();
+      const b = pos.block as any;
+      if (b?.type !== "codeBlock") return;
+      const up = e.key === "ArrowUp";
+      if (up ? pos.prevBlock : pos.nextBlock) return;
+      const sel = editor.prosemirrorState.selection.$from;
+      const text = sel.parent.textContent;
+      const before = text.slice(0, sel.parentOffset);
+      const after = text.slice(sel.parentOffset);
+      // 첫 줄(마지막 줄)에 있을 때만.
+      if (up ? before.includes("\n") : after.includes("\n")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const [p] = editor.insertBlocks([{ type: "paragraph" }], b, up ? "before" : "after");
+      editor.setTextCursorPosition(p, "start");
+      return;
+    }
+    if (e.key !== "Enter" || e.shiftKey) return;
     const b = editor.getTextCursorPosition().block as any;
     const c = b?.content;
     if (b?.type !== "paragraph" || !Array.isArray(c) || c.length > 1) return;
@@ -129,8 +150,22 @@ export default function Editor({
     } as any);
     editor.setTextCursorPosition(b.id, "start");
   }
+  /** 편집 중에 이미지 블록만 골라 복사하면, 경로 글 대신 실제 이미지를 클립보드에 넣는다. */
+  function copy(e: React.ClipboardEvent) {
+    let picked: any[] = [];
+    try {
+      picked = (editor.getSelection()?.blocks as any[]) ?? [editor.getTextCursorPosition().block];
+    } catch {
+      return;
+    }
+    const url = picked.length === 1 && picked[0]?.type === "image" ? picked[0].props?.url : "";
+    if (!url?.startsWith("../images/")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void api.image(memo.id, url).then(copyImage);
+  }
   return (
-    <div className="editor-host" onKeyDownCapture={fence}>
+    <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy}>
     <BlockNoteView
       editor={editor}
       theme={

@@ -24,7 +24,8 @@ export function Shortcuts({ drag, close }: { drag: "pan" | "select"; close: () =
         ["Esc", "편집 끝내기 · 선택 풀기"],
         ["방향키 (Shift)", "조금 (크게) 옮기기"],
         ["Ctrl+A · Ctrl+D", "모두 고르기 · 복제"],
-        ["Ctrl+C", "복사 (이미지 메모는 이미지로)"],
+        ["Ctrl+C", "복사 (이미지가 든 메모는 이미지로)"],
+        ["Ctrl+G · Ctrl+Shift+G", "고른 메모 묶기 · 묶음 풀기"],
         ["1 ~ 8", "색 바꾸기"],
         ["Delete", "지우기"],
         ["Ctrl+Z · Ctrl+Y", "되돌리기 · 다시 하기"],
@@ -36,6 +37,7 @@ export function Shortcuts({ drag, close }: { drag: "pan" | "select"; close: () =
       [
         ["/", "제목·목록·체크리스트·코드·표"],
         ["``` Enter", "코드 블록"],
+        ["↑ · ↓ (코드 블록 끝)", "코드 블록 밖에 새 줄"],
         ["[] 띄어쓰기", "체크박스"],
         ["Ctrl+B · Ctrl+I", "굵게 · 기울임"],
       ],

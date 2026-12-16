@@ -26,6 +26,7 @@ fn main() {
             host::settings::preferences,
             host::settings::change_folder,
             save_view,
+            save_groups,
             open_file,
             open_url,
             start_file_drag,

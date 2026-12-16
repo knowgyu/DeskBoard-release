@@ -45,3 +45,16 @@ test("NFR06_외부_이미지_요청_차단", () => {
     ),
   ).not.toContain("https:");
 });
+test("빈_줄은_한_줄_높이로_보인다", () => {
+  const html = renderToStaticMarkup(
+    <Blocks
+      blocks={[
+        { type: "paragraph", content: [{ type: "text", text: "첫 줄", styles: {} }] },
+        { type: "paragraph", content: [] },
+        { type: "paragraph", content: "" },
+        { type: "paragraph", content: [{ type: "text", text: "넷째 줄", styles: {} }] },
+      ]}
+    />,
+  );
+  expect(html.match(/<br\/>/g)?.length).toBe(2);
+});

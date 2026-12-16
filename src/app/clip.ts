@@ -1,8 +1,8 @@
 import type { Memo } from "../model";
 
-/** 메모의 첫 이미지 블록 주소(이미지 메모가 아니면 없음). */
+/** 메모 안 첫 이미지 블록 주소. 글 메모에 붙여 넣은 이미지도 찾는다. */
 export function imageOf(m: Memo): string | undefined {
-  if (m.kind !== "image") return;
+  if (m.kind === "file" || m.kind === "link") return;
   const walk = (bs: Memo["blocks"]): string | undefined => {
     for (const b of bs) {
       if (b.type === "image" && b.props?.url) return b.props.url;

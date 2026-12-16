@@ -86,6 +86,11 @@ export function Link({ href, children }: { href: string; children: ReactNode }) 
     </a>
   );
 }
+/** 글자가 하나도 없는 내용(빈 문단)인지. */
+export function blank(c: string | Inline[] = []): boolean {
+  if (typeof c === "string") return c === "";
+  return c.every((i) => (i.text ?? "") === "" && blank(i.content));
+}
 function inline(c: string | Inline[] = []): ReactNode {
   if (typeof c === "string") return c;
   return c.map((i, n) => {
@@ -177,7 +182,8 @@ export function Blocks({ blocks, check, images }: Props) {
               );
               break;
             default:
-              item = <div>{v || <br />}</div>;
+              // 빈 줄(빈 문단)도 한 줄 높이를 차지해야 편집할 때와 같은 줄바꿈이 보인다.
+              item = <div>{blank(c) ? <br /> : v}</div>;
           }
         }
         return (

@@ -1,7 +1,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Block, Day, Layout, Memo, Point } from "./model";
+import type { Block, Day, Group, Layout, Memo, Point } from "./model";
 let drag = Promise.resolve();
 export type Calendar = {
   days: { day: string; count: number; slots: number; titles?: string[] }[];
@@ -114,6 +114,7 @@ export const api = {
     );
   },
   view: (view: Day["view"]) => invoke("save_view", { view }),
+  groups: (groups: Group[]) => invoke<void>("save_groups", { groups }),
   drag: (id: string, op: string, x = 0, y = 0, dx = 0, dy = 0) =>
     (drag = drag
       .catch(() => {})

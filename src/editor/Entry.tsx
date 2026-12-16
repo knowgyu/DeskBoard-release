@@ -12,6 +12,17 @@ export function first(s: string) {
     ? { type: "checkListItem", props: { checked: false }, content: s.replace(/^\[ ?\]\s/, "") }
     : { type: "paragraph", content: s };
 }
+/** 입력칸의 여러 줄은 줄마다 블록이 된다(한 문단에 줄바꿈을 넣으면 편집기가 붙여 버린다). */
+export function lines(s: string) {
+  return s.split(/\r?\n/).map(first);
+}
+/** lines()와 같은 모양의 Markdown. */
+export function linesMd(s: string) {
+  return s
+    .split(/\r?\n/)
+    .map((l) => (todo(l) ? "- [ ] " + l.replace(/^\[ ?\]\s/, "") : l))
+    .join("\n\n");
+}
 export function Entry({
   memo,
   start,
@@ -42,8 +53,10 @@ export function Entry({
     return () => {
       live = false;
       if (!handedOff.current && draft.current) {
-        const blocks = [{ ...memo.blocks[0], ...first(draft.current) }];
-        const md = todo(draft.current) ? "- [ ] " + first(draft.current).content : draft.current;
+        const blocks = lines(draft.current).map((b, i) =>
+          i ? (b as any) : { ...memo.blocks[0], ...b },
+        );
+        const md = linesMd(draft.current);
         changed({ ...memo, blocks, md });
         void api.save(memo, blocks, md);
       }

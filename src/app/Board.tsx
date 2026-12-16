@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from "react";
 import { Minus, Square, Copy, X, Pin, Search } from "lucide-react";
 import { api } from "../ipc";
-import type { Day, Memo, Point, Block } from "../model";
+import type { Day, Group, Memo, Point, Block } from "../model";
 import { colors } from "../model";
 import { Card } from "../memo/Card";
 import icon from "../icon.svg";
 import { Archive } from "./Archive";
 import { AiPrefs, Band, SplitPanel, useAi } from "./Assist";
 import { copyImage, imageOf, textOfMemos } from "./clip";
+import { Frames } from "./Groups";
 import { Shortcuts } from "./Shortcuts";
 import { undoStack, reversible, type Step } from "./undo";
 import type { Calendar, Hit } from "../ipc";
@@ -206,7 +207,15 @@ export function Board() {
     backups: [],
     undo: false,
   });
-  const [side, expand] = useState(innerWidth >= 960);
+  // 달력 패널 접힘 상태는 다시 켜도 남는다. 처음에는 창이 좁으면 접는다.
+  const [side, setSide] = useState(() => {
+    const saved = localStorage.getItem("open:archive");
+    return saved ? saved === "1" : innerWidth >= 960;
+  });
+  const expand = (on: boolean) => {
+    localStorage.setItem("open:archive", on ? "1" : "0");
+    setSide(on);
+  };
   const [all, globalSearch] = useState(false);
   const [query, find] = useState("");
   const [hits, results] = useState<Hit[]>([]);
@@ -268,7 +277,7 @@ export function Board() {
       api.on<string>("store_error", (msg) => Promise.reject(msg)),
     ];
     function resize() {
-      if (innerWidth < 960) expand(false);
+      if (innerWidth < 960) setSide(false);
     }
     addEventListener("resize", resize);
     return () => {
@@ -437,6 +446,69 @@ export function Board() {
         },
     );
   }
+  // 묶음: 판의 groups(이름·색)와 메모의 group 값.
+  async function saveGroups(groups: Group[]) {
+    await api.groups(groups);
+    set((d) => d && { ...d, groups });
+  }
+  /** 고른 메모를 새 묶음으로 묶는다. 다른 묶음에서 빠져 비게 된 묶음은 없앤다. */
+  async function group(ids: string[]) {
+    if (past || ids.length < 2) return;
+    const before = day!.groups ?? [];
+    const old = day!.memos.filter((m) => ids.includes(m.id)).map((m) => ({ id: m.id, group: m.group ?? null }));
+    const id = "g_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const left = day!.memos.filter((m) => !ids.includes(m.id) && m.group).map((m) => m.group);
+    const after = [
+      ...before.filter((g) => left.includes(g.id)),
+      { id, title: "묶음", color: "blue" as const },
+    ];
+    const doIt = async () => {
+      await saveGroups(after);
+      await patch(ids.map((i) => ({ id: i, group: id })));
+    };
+    await doIt();
+    history.current.push(
+      reversible(doIt, async () => {
+        await patch(old);
+        await saveGroups(before);
+      }),
+    );
+    say("묶었어요 · 이름표를 두 번 누르면 이름을 바꿔요");
+  }
+  /** 묶음을 푼다(메모는 그대로). */
+  async function ungroup(gid: string) {
+    const before = day!.groups ?? [];
+    const members = day!.memos.filter((m) => m.group === gid).map((m) => m.id);
+    const doIt = async () => {
+      await patch(members.map((i) => ({ id: i, group: null })));
+      await saveGroups(before.filter((g) => g.id !== gid));
+    };
+    await doIt();
+    history.current.push(
+      reversible(doIt, async () => {
+        await saveGroups(before);
+        await patch(members.map((i) => ({ id: i, group: gid })));
+      }),
+    );
+  }
+  async function leave(id: string) {
+    const m = day!.memos.find((x) => x.id === id);
+    if (!m?.group) return;
+    const gid = m.group;
+    const rest = day!.memos.filter((x) => x.group === gid && x.id !== id);
+    // 하나만 남으면 묶음 자체를 푼다.
+    if (rest.length < 2) return ungroup(gid);
+    await patch([{ id, group: null }]);
+    history.current.push(
+      reversible(
+        () => patch([{ id, group: null }]),
+        () => patch([{ id, group: gid }]),
+      ),
+    );
+  }
+  async function renameGroup(gid: string, title: string) {
+    await saveGroups((day!.groups ?? []).map((g) => (g.id === gid ? { ...g, title } : g)));
+  }
   async function remove(ids: string[]) {
     const gone = async () => {
       for (const id of ids) await api.remove(id);
@@ -522,6 +594,8 @@ export function Board() {
       ),
     );
     function outside(e: PointerEvent) {
+      // 설정이 열려 있으면 판이나 다른 곳을 누를 때 닫는다.
+      if (!(e.target as Element).closest(".settings,[aria-label=설정]")) configure(false);
       if (
         !(e.target as Element).closest(
           ".edit,.bn-container,[data-portal],.mantine-Popover-dropdown",
@@ -625,6 +699,16 @@ export function Board() {
         select(day!.memos.filter((m) => !m.torn).map((m) => m.id));
         return;
       }
+      if (e.ctrlKey && k === "g") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          const gids = new Set(
+            day!.memos.filter((m) => selected.includes(m.id) && m.group).map((m) => m.group!),
+          );
+          gids.forEach((g) => void ungroup(g));
+        } else group(selected);
+        return;
+      }
       if (e.ctrlKey && k === "d") {
         e.preventDefault();
         if (selected.length) duplicate(selected);
@@ -692,9 +776,33 @@ export function Board() {
         (e.target as Element).closest(".edit, aside")
       )
         return;
-      const content = (e.target as Element).closest(".memo-body");
-      if (!e.ctrlKey && content && content.scrollHeight > content.clientHeight)
-        return;
+      // 메모 안에서 그 방향으로 더 스크롤할 수 있으면(긴 글, 가로로 긴 코드) 판 대신 그 안을 스크롤한다.
+      // 가로 휠(MX Master 엄지 휠)과 Shift+휠은 가로 방향이다.
+      if (!e.ctrlKey) {
+        const across = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        const d = across ? e.deltaX || e.deltaY : e.deltaY;
+        for (
+          let el = e.target as HTMLElement | null;
+          el && el.tagName !== "MAIN";
+          el = el.parentElement
+        ) {
+          const style = getComputedStyle(el);
+          const can = across
+            ? /auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth
+            : /auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight;
+          if (!can) continue;
+          const pos = across ? el.scrollLeft : el.scrollTop;
+          const max = across ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+          if ((d < 0 && pos > 0) || (d > 0 && pos < max - 1)) {
+            if (across && e.shiftKey && !e.deltaX) {
+              // Shift+휠은 브라우저가 가로로 바꿔 주지 않을 수 있어 직접 옮긴다.
+              e.preventDefault();
+              el.scrollLeft += d;
+            }
+            return;
+          }
+        }
+      }
       e.preventDefault();
       if (e.ctrlKey)
         zoom(z * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
@@ -788,7 +896,17 @@ export function Board() {
       return;
     if (middle) e.preventDefault();
     const el = middle ? null : target.closest("article");
-    const m = visible.find((m) => m.id === el?.dataset.id);
+    // 묶음 틀의 바탕이나 이름표를 끌면 묶음 전체가 움직인다.
+    const frame =
+      middle || el || past || target.closest("input,button")
+        ? null
+        : (target.closest(".group-frame") as HTMLElement | null);
+    const crew = frame
+      ? visible.filter((a) => a.group === frame.dataset.group)
+      : [];
+    const m = frame
+      ? [...crew].sort((a, b) => a.y - b.y || a.x - b.x)[0]
+      : visible.find((m) => m.id === el?.dataset.id);
     if (past && m) return;
     const x = e.clientX,
       y = e.clientY,
@@ -836,7 +954,13 @@ export function Board() {
     }
     const edge = (target.closest(".grip") as HTMLElement | null)?.dataset.edge ?? "";
     const size = !!edge;
-    const ids = m ? (!size && selected.includes(m.id) ? selected : [m.id]) : [];
+    const ids = frame
+      ? crew.map((a) => a.id)
+      : m
+        ? !size && selected.includes(m.id)
+          ? selected
+          : [m.id]
+        : [];
     select(ids);
     order(ids);
     const active = day!.memos.filter((a) => ids.includes(a.id));
@@ -877,7 +1001,7 @@ export function Board() {
         p.clientX > innerWidth ||
         p.clientY < 0 ||
         p.clientY > innerHeight;
-      if (!size && ids.length === 1 && outside) {
+      if (!size && !frame && ids.length === 1 && outside) {
         if (m.file && target.closest(".memo-body")) {
           stop();
           api.dragFile(m.id).then((r) => {
@@ -917,31 +1041,41 @@ export function Board() {
           delta.w = width(m.w - dx);
           delta.x = m.x + m.w - delta.w;
         }
-        if (edge.includes("s")) delta.h = Math.max(64, Math.min(2400, h + dy));
+        const tall = (v: number) => Math.max(64, Math.min(2400, v));
+        if (edge.includes("s")) delta.h = tall(h + dy);
+        if (edge.includes("n")) {
+          delta.h = tall(h - dy);
+          delta.y = m.y + h - delta.h;
+        }
         if (node) {
           node.classList.add("moving");
           if (size) {
             if (delta.w != null) node.style.width = delta.w + "px";
             if (delta.h != null) node.style.height = delta.h + "px";
             if (delta.x != null) node.style.left = delta.x + "px";
+            if (delta.y != null) node.style.top = delta.y + "px";
           } else
             node.style.transform =
               "translate(" + (r.x - m.x) + "px," + (r.y - m.y) + "px)";
         }
         return { id: a.id, ...delta };
       });
+      if (frame)
+        frame.style.transform = "translate(" + (r.x - m.x) + "px," + (r.y - m.y) + "px)";
     }
     function stop() {
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", end);
       removeEventListener("pointercancel", cancel);
       guide([]);
+      if (frame) frame.style.transform = "";
       for (const a of active) {
         const n = rects.get(a.id);
         if (n) {
           n.classList.remove("moving");
           n.style.transform = "";
           n.style.left = a.x + "px";
+          n.style.top = a.y + "px";
           n.style.width = a.w + "px";
           n.style.height = a.h ? a.h + "px" : "";
         }
@@ -1154,8 +1288,14 @@ export function Board() {
         }
         onPointerDown={down}
         onDoubleClick={(e) => {
-          if (!past && e.target === e.currentTarget)
-            create(point(e.clientX, e.clientY));
+          if (past) return;
+          const t = e.target as HTMLElement;
+          if (t === e.currentTarget) create(point(e.clientX, e.clientY));
+          // 묶음 틀 안 빈 곳을 두 번 누르면 그 묶음에 새 메모가 생긴다.
+          else if (t.classList.contains("group-frame")) {
+            const gid = t.dataset.group!;
+            create(point(e.clientX, e.clientY)).then((m) => patch([{ id: m.id, group: gid }]));
+          }
         }}
       >
         {!day.memos.length && !past && (
@@ -1170,6 +1310,13 @@ export function Board() {
               "translate(" + v.x + "px," + v.y + "px) scale(" + z + ")",
           }}
         >
+          <Frames
+            groups={day.groups ?? []}
+            memos={visible}
+            past={!!past}
+            rename={renameGroup}
+            ungroup={ungroup}
+          />
           {visible.map((m) => (
             <Card
               key={m.id}
@@ -1186,6 +1333,12 @@ export function Board() {
               start={editing?.id === m.id ? editing.start : undefined}
               edit={() => edit({ id: m.id, start: performance.now() })}
               changed={changed}
+              join={
+                !past && selected.length > 1 && selected.includes(m.id)
+                  ? () => group(selected)
+                  : undefined
+              }
+              leave={!past && m.group ? () => leave(m.id) : undefined}
               split={
                 ai.ready && m.pasted && m.md.length > 500
                   ? () => splitFor(m.id)

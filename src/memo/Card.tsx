@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Pin, Bell, MoreHorizontal, Sparkles } from "lucide-react";
 import { colors, type Layout } from "../model";
 import { FileText, FileSpreadsheet, Lock } from "lucide-react";
@@ -33,6 +33,9 @@ export type CardProps = {
   edit?: () => void;
   start?: number;
   split?: () => void;
+  /** 고른 메모가 둘 이상이면 묶기, 묶음에 들어 있으면 빼기. */
+  join?: () => void;
+  leave?: () => void;
 };
 export function Card({
   m,
@@ -46,6 +49,8 @@ export function Card({
   back,
   remove,
   split,
+  join,
+  leave,
 }: CardProps) {
   const [images, setImages] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -81,6 +86,35 @@ export function Card({
     alarm(at);
   }
   const [menu, toggleMenu] = useState(false);
+  const self = useRef<HTMLElement>(null);
+  // 편집을 마쳤는데 글이 정한 높이보다 길어졌으면, 높이를 글에 맞춘다(안에서 스크롤되지 않게).
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (start) {
+      wasEditing.current = true;
+      return;
+    }
+    if (!wasEditing.current) return;
+    wasEditing.current = false;
+    const frame = requestAnimationFrame(() => {
+      const body = self.current?.querySelector<HTMLElement>(".memo-body");
+      if (m.h != null && body && body.scrollHeight > body.clientHeight + 2) patch({ h: null });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [start]);
+  // 메뉴·알림 창은 그 밖을 누르면 닫힌다(오른쪽 클릭으로 연 경우 포커스가 없어 blur로는 안 닫혔다).
+  useEffect(() => {
+    if (!menu && !bell) return;
+    function away(e: PointerEvent) {
+      const t = e.target as Element;
+      if (t.closest(".menu") && self.current?.contains(t)) return;
+      if (t.closest("[aria-label=메뉴],[aria-label=알림],.alarm-chip") && self.current?.contains(t)) return;
+      toggleMenu(false);
+      showBell(false);
+    }
+    addEventListener("pointerdown", away, true);
+    return () => removeEventListener("pointerdown", away, true);
+  }, [menu, bell]);
   const [missing, miss] = useState(false);
   useEffect(() => {
     if (m.file && !past)
@@ -97,6 +131,7 @@ export function Card({
   }
   return (
     <article
+      ref={self}
       data-id={m.id}
       data-selected={selected}
       onContextMenu={(e) => {
@@ -115,7 +150,9 @@ export function Card({
         left: m.x,
         top: m.y,
         width: m.w,
-        height: m.h ?? undefined,
+        // 편집 중에는 정한 높이를 최소로 두고 글만큼 늘어난다(코드 블록이 메모 밖으로 넘치지 않게).
+        height: start ? undefined : (m.h ?? undefined),
+        minHeight: start && m.h ? m.h : undefined,
         zIndex: start ? 99999 : m.z,
         background: "var(--memo-" + m.color + ")",
         color: "var(--memo-" + m.color + "-ink)",
@@ -233,25 +270,24 @@ export function Card({
             ))}
           </div>
           <button
-            aria-pressed={m.pinned}
-            onClick={() => patch({ pinned: !m.pinned })}
-          >
-            <Pin />
-            고정
-          </button>
-          <button
             aria-pressed={m.locked}
             onClick={() => patch({ locked: !m.locked })}
           >
             <Lock />
             AI에 보내지 않기
           </button>
+          {join && (
+            <button onClick={join}>
+              고른 메모 묶기 <kbd>Ctrl+G</kbd>
+            </button>
+          )}
+          {leave && <button onClick={leave}>묶음에서 빼기</button>}
           {back && <button onClick={back}>맨 뒤로 보내기</button>}
           <button onClick={remove}>지우기</button>
         </div>
       )}
       {!past &&
-        (["e", "w", "s", "se"] as const).map((edge) => (
+        (["n", "e", "s", "w", "ne", "nw", "se", "sw"] as const).map((edge) => (
           <span
             key={edge}
             className="grip"
@@ -263,7 +299,7 @@ export function Card({
             }
             onDoubleClick={(e) => {
               e.stopPropagation();
-              if (edge !== "e" && edge !== "w" && m.h != null) patch({ h: null });
+              if (edge.length === 2 && m.h != null) patch({ h: null });
             }}
           />
         ))}

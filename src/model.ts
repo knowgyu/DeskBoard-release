@@ -36,7 +36,11 @@ export type Layout = Point & {
   asked?: string[];
   pasted?: boolean;
   alarm: null | { at: string; fired: boolean };
+  /** 묶음 id(판의 groups). */
+  group?: string | null;
 };
+/** 판 위의 묶음: 이름과 색. 어느 메모가 들어 있는지는 메모의 group 값이다. */
+export type Group = { id: string; title: string; color: (typeof colors)[number] };
 export type Memo = Layout & {
   id: string;
   home: string;
@@ -54,6 +58,7 @@ export type Day = {
   memos: Memo[];
   view: Point & { zoom: number };
   today: string;
+  groups?: Group[];
 };
 
 export type Slot = {

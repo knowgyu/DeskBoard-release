@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Clock, Bell, BellOff, X } from "lucide-react";
+import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Memo, Slot } from "../model";
 import { Resizer, useWidth } from "./Resizer";
@@ -79,7 +79,15 @@ export function Schedule({
   start?: number;
   end?: number;
 }) {
-  const [open, toggle] = useState(innerWidth >= 720);
+  // 접힘 상태는 다시 켜도 남는다. 처음에는 창이 좁으면 접는다.
+  const [open, setOpen] = useState(() => {
+    const saved = localStorage.getItem("open:schedule");
+    return saved ? saved === "1" : innerWidth >= 720;
+  });
+  const toggle = (on: boolean) => {
+    localStorage.setItem("open:schedule", on ? "1" : "0");
+    setOpen(on);
+  };
   const [tomorrow, tab] = useState(false);
   const [slots, set] = useState<Slot[]>([]);
   const [now, clock] = useState(new Date());
@@ -141,7 +149,7 @@ export function Schedule({
   useEffect(() => {
     const p = api.on<number>("clock", (n) => clock(new Date(n * 1000)));
     const resize = () => {
-      if (innerWidth < 720) toggle(false);
+      if (innerWidth < 720) setOpen(false);
     };
     addEventListener("resize", resize);
     return () => {
@@ -208,6 +216,11 @@ export function Schedule({
     };
   }
   const current = now.getHours() * 60 + now.getMinutes();
+  const next = tomorrow
+    ? undefined
+    : slots
+        .filter((b) => b.title && minutes(b.end) > current)
+        .sort((a, b) => minutes(a.start) - minutes(b.start))[0];
   return (
     <aside
       className={"panel schedule ui-small " + (open ? "" : "mini")}
@@ -223,21 +236,27 @@ export function Schedule({
       }}
     >
       {open && <Resizer side="left" width={width} />}
-      <div className="row">
-        <button aria-label="시간표" onClick={() => toggle(!open)}>
+      {open ? (
+        <div className="row">
+          <Clock className="lead" />
+          <button aria-pressed={!tomorrow} onClick={() => tab(false)}>
+            오늘
+          </button>
+          <button aria-pressed={tomorrow} onClick={() => tab(true)}>
+            내일
+          </button>
+          <button className="fold" aria-label="시간표 접기" title="접기" onClick={() => toggle(false)}>
+            <ChevronUp />
+          </button>
+        </div>
+      ) : (
+        // 접으면 머리줄만 남는다. 다음 일정이 있으면 함께 보인다.
+        <button className="folded" aria-label="시간표 펴기" onClick={() => toggle(true)}>
           <Clock />
+          <span>{next ? next.start + " " + next.title : "시간표"}</span>
+          <ChevronDown />
         </button>
-        {open && (
-          <>
-            <button aria-pressed={!tomorrow} onClick={() => tab(false)}>
-              오늘
-            </button>
-            <button aria-pressed={tomorrow} onClick={() => tab(true)}>
-              내일
-            </button>
-          </>
-        )}
-      </div>
+      )}
       {open && (
         <div className="hours" onPointerDown={sweep}>
           {Array.from({ length: (hi - lo) / 30 }, (_, i) => (

@@ -154,6 +154,16 @@ pub fn save_view(db: Db, view: V) -> Result<()> {
     s.board["view"] = view;
     s.commit()
 }
+/// 오늘 판의 그룹 목록(이름·색)을 바꾼다. 메모가 어느 그룹인지는 메모의 group 값이다.
+#[tauri::command]
+pub fn save_groups(db: Db, groups: V) -> Result<()> {
+    if !crate::core::layout::valid_groups(&groups) {
+        return Err(ERR.into());
+    }
+    let mut s = db.lock().map_err(|_| ERR)?;
+    s.board["groups"] = groups;
+    s.commit()
+}
 #[tauri::command]
 pub fn start_file_drag(db: Db, id: String) -> Result<std::path::PathBuf> {
     db.lock().map_err(|_| ERR)?.file_path(&id)

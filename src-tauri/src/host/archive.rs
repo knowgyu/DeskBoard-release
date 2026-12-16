@@ -152,7 +152,17 @@ impl Store {
                 kept.push(item)
             }
         }
-        let board = json!({"v":1,"day":next,"view":self.board["view"],"memos":kept});
+        // 남은 메모가 하나라도 있는 그룹만 다음 날로 넘어간다.
+        let groups: Vec<V> = self.board["groups"]
+            .as_array()
+            .map(|gs| {
+                gs.iter()
+                    .filter(|g| kept.iter().any(|m| m["group"] == g["id"]))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let board = json!({"v":1,"day":next,"view":self.board["view"],"memos":kept,"groups":groups});
         let dest = self.dir(next);
         if dest.join("board.json").exists() && read(&dest.join("board.json"))? != board {
             return Err("이미 저장된 판이 있어요".into());
@@ -275,6 +285,27 @@ fn keep_images(from: &Path, to: &Path) {
 mod tests {
     use super::*;
     use ulid::Ulid;
+    #[test]
+    fn groups_follow_carried_memos() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let day = s.day.clone();
+        let a = s.create(json!({"x":0,"y":0}), "text", json!("남는 것")).unwrap();
+        let b = s.create(json!({"x":0,"y":0}), "text", json!("가는 것")).unwrap();
+        s.patch(vec![
+            json!({"id":a["id"],"pinned":true,"group":"g_keep"}),
+            json!({"id":b["id"],"group":"g_gone"}),
+        ])
+        .unwrap();
+        s.board["groups"] = json!([{"id":"g_keep","title":"고정 묶음","color":"blue"},{"id":"g_gone","title":"어제 회의","color":"green"}]);
+        s.commit().unwrap();
+        let next = (day.parse::<chrono::NaiveDate>().unwrap() + chrono::Duration::days(1)).to_string();
+        s.roll(&next, i64::MAX).unwrap();
+        let today = s.load(None).unwrap();
+        assert_eq!(today["groups"], json!([{"id":"g_keep","title":"고정 묶음","color":"blue"}]));
+        assert_eq!(today["memos"][0]["group"], "g_keep");
+        let _ = std::fs::remove_dir_all(dir);
+    }
     #[test]
     fn FR62_restore_FR23_undo_FR25_bring_back() {
         let dir = std::env::temp_dir().join(Ulid::new().to_string());

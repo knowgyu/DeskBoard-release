@@ -160,7 +160,12 @@ pub fn init(
     }
     let file = root.join(".deskboard/window.json");
     if let Ok(saved) = super::store::read(&file) {
-        if let (Some(w), Some(h)) = (saved["w"].as_u64(), saved["h"].as_u64()) {
+        // 배율이 다른 모니터가 섞여 있어도 같은 크기로 보이게: 먼저 저장된 모니터로 옮긴 뒤
+        // 논리 크기(배율을 뺀 크기)로 맞추고, 바뀐 크기로 다시 화면 안에 넣는다.
+        restore_position(&board, &saved);
+        if let (Some(w), Some(h)) = (saved["lw"].as_f64(), saved["lh"].as_f64()) {
+            board.set_size(tauri::LogicalSize::new(w, h))?;
+        } else if let (Some(w), Some(h)) = (saved["w"].as_u64(), saved["h"].as_u64()) {
             board.set_size(tauri::PhysicalSize::new(w as u32, h as u32))?;
         }
         restore_position(&board, &saved);
@@ -228,8 +233,9 @@ fn geometry(w: &Win) -> Option<Value> {
     let pos = w.outer_position().ok()?;
     let m = w.current_monitor().ok()??;
     let size = w.inner_size().ok()?;
+    let logical = size.to_logical::<f64>(w.scale_factor().ok()?);
     Some(
-        json!({"monitor":m.name(),"x":pos.x-m.position().x,"y":pos.y-m.position().y,"w":size.width,"h":size.height,"pin":w.is_always_on_top().unwrap_or(false)}),
+        json!({"monitor":m.name(),"x":pos.x-m.position().x,"y":pos.y-m.position().y,"w":size.width,"h":size.height,"lw":logical.width.round(),"lh":logical.height.round(),"scale":m.scale_factor(),"pin":w.is_always_on_top().unwrap_or(false)}),
     )
 }
 // Tauri's is_maximized() lags behind the first Resized event of a maximize, which saved the
