@@ -112,7 +112,25 @@ export default function Editor({
       flush();
     };
   }, []);
+  /** "```" 또는 "```bash" 줄에서 Enter: 그 줄을 코드 블록으로 바꾸고 커서를 블록 안에 둔다. */
+  function fence(e: React.KeyboardEvent) {
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    const b = editor.getTextCursorPosition().block as any;
+    const c = b?.content;
+    if (b?.type !== "paragraph" || !Array.isArray(c) || c.length > 1) return;
+    const m = /^```([\w+#-]*)$/.exec(c[0]?.text ?? (c.length ? "x" : ""));
+    if (!m) return;
+    e.preventDefault();
+    e.stopPropagation();
+    editor.updateBlock(b, {
+      type: "codeBlock",
+      props: m[1] ? { language: m[1] } : {},
+      content: [],
+    } as any);
+    editor.setTextCursorPosition(b.id, "start");
+  }
   return (
+    <div className="editor-host" onKeyDownCapture={fence}>
     <BlockNoteView
       editor={editor}
       theme={
@@ -145,5 +163,6 @@ export default function Editor({
         )}
       />
     </BlockNoteView>
+    </div>
   );
 }

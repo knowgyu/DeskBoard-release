@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Block, Day, Layout, Memo, Point } from "./model";
 let drag = Promise.resolve();
 export type Calendar = {
-  days: { day: string; count: number; slots: number }[];
+  days: { day: string; count: number; slots: number; titles?: string[] }[];
   undo: boolean;
   backups: string[];
 };
@@ -17,6 +17,8 @@ export type Prefs = {
   end: number;
   theme: string;
   startup: boolean;
+  /** 빈 곳을 끌 때: 판 이동(pan) 또는 상자 선택(select). */
+  drag: "pan" | "select";
 };
 export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
 export type AiConfig = {

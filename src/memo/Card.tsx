@@ -128,32 +128,37 @@ export function Card({
         else edit?.();
       }}
     >
-      <div className="memo-meta">
-        {m.pinned ? (
-          <>
-            <Pin size={14} />
-            고정
-          </>
-        ) : m.carried ? (
-          since(m.home)
-        ) : (
-          new Date(m.edited).toLocaleTimeString("ko-KR", {
+      {m.pinned || m.carried || (!past && m.alarm && !m.alarm.fired) ? (
+        <div className="memo-meta">
+          {m.pinned ? (
+            <>
+              <Pin size={14} />
+              고정
+            </>
+          ) : (
+            m.carried && since(m.home)
+          )}
+          {!past && m.alarm && !m.alarm.fired && (
+            <button
+              className="alarm-chip"
+              title="알림 바꾸기"
+              onClick={() => showBell(true)}
+            >
+              <Bell size={12} />
+              {new Date(m.alarm.at).toTimeString().slice(0, 5)}
+            </button>
+          )}
+        </div>
+      ) : (
+        // 쓴 시각은 늘 보이면 시선을 뺏어서, 마우스를 올릴 때만 위 여백에 보인다.
+        <time className="stamp">
+          {new Date(m.edited).toLocaleTimeString("ko-KR", {
             hour: "2-digit",
             minute: "2-digit",
             hour12: false,
-          })
-        )}
-        {!past && m.alarm && !m.alarm.fired && (
-          <button
-            className="alarm-chip"
-            title="알림 바꾸기"
-            onClick={() => showBell(true)}
-          >
-            <Bell size={12} />
-            {new Date(m.alarm.at).toTimeString().slice(0, 5)}
-          </button>
-        )}
-      </div>
+          })}
+        </time>
+      )}
       {bell && !past && (
         <div className="menu ui-label">
           {[10, 30, 60].map((n) => (
@@ -245,16 +250,23 @@ export function Card({
           <button onClick={remove}>지우기</button>
         </div>
       )}
-      {!past && (
-        <span
-          className="grip"
-          title="끌어서 크기 바꾸기 · 두 번 누르면 글에 맞는 높이"
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            if (m.h != null) patch({ h: null });
-          }}
-        />
-      )}
+      {!past &&
+        (["e", "w", "s", "se"] as const).map((edge) => (
+          <span
+            key={edge}
+            className="grip"
+            data-edge={edge}
+            title={
+              edge === "se"
+                ? "끌어서 크기 바꾸기 · 두 번 누르면 글에 맞는 높이"
+                : undefined
+            }
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (edge !== "e" && edge !== "w" && m.h != null) patch({ h: null });
+            }}
+          />
+        ))}
       <div className="memo-body">
         {m.kind === "link" && !start ? (
           <Link href={m.url!}>{m.url}</Link>

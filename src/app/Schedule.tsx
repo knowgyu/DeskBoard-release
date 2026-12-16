@@ -296,29 +296,33 @@ export function Schedule({
                     onChange={(e) => change(b.id, { title: e.target.value })}
                   />
                 ) : (
-                  <span>
+                  <span title={b.title + " · " + b.start + "–" + b.end}>
                     {b.title}
                     {z - a > 30 && (
                       <small>
-                        <br />
-                        {b.start} – {b.end}
+                        {b.start}–{b.end}
+                        {b.alert && <Bell size={10} />}
                       </small>
                     )}
                   </span>
                 )}
-                <button
-                  aria-label="일정 알림"
-                  onClick={() => change(b.id, { alert: !b.alert })}
-                >
-                  {b.alert ? <Bell /> : <BellOff />}
-                </button>
-                <button
-                  className="remove"
-                  aria-label="일정 지우기"
-                  onClick={() => remove(b.id)}
-                >
-                  <X />
-                </button>
+                {/* 버튼은 마우스를 올릴 때만 제목 위에 뜬다(제목이 잘리지 않게). */}
+                <div className="tools">
+                  <button
+                    aria-label="일정 알림"
+                    aria-pressed={b.alert}
+                    onClick={() => change(b.id, { alert: !b.alert })}
+                  >
+                    {b.alert ? <Bell /> : <BellOff />}
+                  </button>
+                  <button
+                    className="remove"
+                    aria-label="일정 지우기"
+                    onClick={() => remove(b.id)}
+                  >
+                    <X />
+                  </button>
+                </div>
                 <i />
               </div>
             );

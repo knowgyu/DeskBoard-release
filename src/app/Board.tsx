@@ -7,6 +7,8 @@ import { Card } from "../memo/Card";
 import icon from "../icon.svg";
 import { Archive } from "./Archive";
 import { AiPrefs, Band, SplitPanel, useAi } from "./Assist";
+import { copyImage, imageOf, textOfMemos } from "./clip";
+import { Shortcuts } from "./Shortcuts";
 import { undoStack, reversible, type Step } from "./undo";
 import type { Calendar, Hit } from "../ipc";
 import { Settings } from "lucide-react";
@@ -113,7 +115,7 @@ async function sync(memos: Memo[]) {
 
 import { snap, type Guide } from "../board/snap";
 import { pasteKind } from "../board/paste";
-import { Home, Plus } from "lucide-react";
+import { Home, Plus, Keyboard } from "lucide-react";
 import type { Layout } from "../model";
 type Patch = { id: string } & Partial<Layout>;
 import { Schedule, dropTime, hh } from "./Schedule";
@@ -343,6 +345,49 @@ export function Board() {
   const history = useRef<Step[]>(undoStack(redo));
   const nudging = useRef<{ ids: string; at: number; now: Patch[] }>();
   const pointer = useRef({ x: innerWidth / 2, y: innerHeight / 2 });
+  const [keys, showKeys] = useState(false);
+  /** 잠깐 뜨는 한 줄 안내(복사했어요 등). */
+  const [said, setSaid] = useState("");
+  const sayTimer = useRef<number>();
+  function say(t: string) {
+    setSaid(t);
+    clearTimeout(sayTimer.current);
+    sayTimer.current = window.setTimeout(() => setSaid(""), 1600);
+  }
+  /** Space를 누르고 있는 동안은 빈 곳 끌기가 늘 판 이동이다. */
+  const space = useRef(false);
+  useEffect(() => {
+    const typing = (e: KeyboardEvent) =>
+      (e.target as Element)?.closest?.("input,textarea,select,[contenteditable=true],.edit");
+    function down(e: KeyboardEvent) {
+      if (e.code !== "Space" || typing(e)) return;
+      e.preventDefault();
+      space.current = true;
+      document.body.classList.add("panning");
+    }
+    function up(e: KeyboardEvent) {
+      if (e.code !== "Space") return;
+      space.current = false;
+      document.body.classList.remove("panning");
+    }
+    const reset = () => {
+      space.current = false;
+      document.body.classList.remove("panning");
+    };
+    const auto = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    addEventListener("keydown", down);
+    addEventListener("keyup", up);
+    addEventListener("blur", reset);
+    addEventListener("mousedown", auto);
+    return () => {
+      removeEventListener("mousedown", auto);
+      removeEventListener("keydown", down);
+      removeEventListener("keyup", up);
+      removeEventListener("blur", reset);
+    };
+  }, []);
   const v = day?.view ?? { x: 0, y: 0, zoom: 1 };
   const z = v.zoom;
   function point(x: number, y: number) {
@@ -517,7 +562,13 @@ export function Board() {
         search.current?.select();
         return;
       }
+      if (e.ctrlKey && (e.key === "/" || e.code === "Slash")) {
+        e.preventDefault();
+        showKeys((o) => !o);
+        return;
+      }
       if (e.key === "Escape") {
+        showKeys(false);
         if (!editing && !query) select([]);
         edit(undefined);
         configure(false);
@@ -553,6 +604,20 @@ export function Board() {
         e.preventDefault();
         const step = redo.current.pop();
         step?.().then((back) => back && Array.prototype.push.call(history.current, back));
+        return;
+      }
+      // Ctrl+C: 이미지 메모 하나면 이미지를, 아니면 고른 메모의 글을 클립보드로.
+      if (e.ctrlKey && k === "c" && selected.length && !getSelection()?.toString()) {
+        e.preventDefault();
+        const ms = day!.memos.filter((m) => selected.includes(m.id));
+        const url = ms.length === 1 ? imageOf(ms[0]) : undefined;
+        (url
+          ? api.image(ms[0].id, url).then(copyImage)
+          : navigator.clipboard.writeText(textOfMemos(ms))
+        ).then(
+          () => say(url ? "이미지를 복사했어요" : "글을 복사했어요"),
+          () => say("복사하지 못했어요"),
+        );
         return;
       }
       if (e.ctrlKey && k === "a") {
@@ -714,18 +779,24 @@ export function Board() {
   }
   function down(e: React.PointerEvent<HTMLElement>) {
     const target = e.target as Element;
+    // 가운데 버튼은 어디서 눌러도 판을 옮긴다.
+    const middle = e.button === 1;
     if (
-      e.button ||
-      (!target.closest(".grip") && target.closest("a,button,label,.edit,form,.menu"))
+      (e.button && !middle) ||
+      (!middle && !target.closest(".grip") && target.closest("a,button,label,.edit,form,.menu"))
     )
       return;
-    const el = target.closest("article");
+    if (middle) e.preventDefault();
+    const el = middle ? null : target.closest("article");
     const m = visible.find((m) => m.id === el?.dataset.id);
     if (past && m) return;
     const x = e.clientX,
       y = e.clientY,
       root = e.currentTarget;
-    if (!m && e.shiftKey) {
+    // 빈 곳 끌기: 설정이 "판 이동"이면 Shift로 상자 선택, "상자 선택"이면 Space·가운데 버튼으로 판 이동.
+    const boxing =
+      !m && !middle && (prefs?.drag === "select" ? !space.current : e.shiftKey);
+    if (boxing) {
       // Shift+빈 곳 끌기: 상자에 걸친 메모를 고른다(Ctrl도 누르면 지금 고른 것에 더한다).
       const keep = e.ctrlKey ? selected : [];
       const nodes = Array.from(root.querySelectorAll<HTMLElement>("main article[data-id]"));
@@ -763,7 +834,8 @@ export function Board() {
       );
       return;
     }
-    const size = !!target.closest(".grip");
+    const edge = (target.closest(".grip") as HTMLElement | null)?.dataset.edge ?? "";
+    const size = !!edge;
     const ids = m ? (!size && selected.includes(m.id) ? selected : [m.id]) : [];
     select(ids);
     order(ids);
@@ -834,17 +906,24 @@ export function Board() {
       guide(size ? [] : r.guides);
       changes = active.map((a) => {
         const node = rects.get(a.id);
-        const delta = size
-          ? {
-              w: Math.min(1600, Math.max(160, m.w + dx)),
-              h: Math.max(64, Math.min(2400, h + dy)),
-            }
-          : { x: a.x + r.x - m.x, y: a.y + r.y - m.y };
+        const width = (w: number) => Math.min(1600, Math.max(160, w));
+        const delta: { x?: number; y?: number; w?: number; h?: number } = {};
+        if (!size) {
+          delta.x = a.x + r.x - m.x;
+          delta.y = a.y + r.y - m.y;
+        }
+        if (edge.includes("e")) delta.w = width(m.w + dx);
+        if (edge.includes("w")) {
+          delta.w = width(m.w - dx);
+          delta.x = m.x + m.w - delta.w;
+        }
+        if (edge.includes("s")) delta.h = Math.max(64, Math.min(2400, h + dy));
         if (node) {
           node.classList.add("moving");
-          if ("w" in delta) {
-            node.style.width = delta.w + "px";
-            node.style.height = delta.h + "px";
+          if (size) {
+            if (delta.w != null) node.style.width = delta.w + "px";
+            if (delta.h != null) node.style.height = delta.h + "px";
+            if (delta.x != null) node.style.left = delta.x + "px";
           } else
             node.style.transform =
               "translate(" + (r.x - m.x) + "px," + (r.y - m.y) + "px)";
@@ -862,6 +941,7 @@ export function Board() {
         if (n) {
           n.classList.remove("moving");
           n.style.transform = "";
+          n.style.left = a.x + "px";
           n.style.width = a.w + "px";
           n.style.height = a.h ? a.h + "px" : "";
         }
@@ -1146,6 +1226,8 @@ export function Board() {
           />
         ))}
       </main>
+      {keys && <Shortcuts drag={prefs?.drag ?? "pan"} close={() => showKeys(false)} />}
+      {said && <div className="said ui-label" role="status">{said}</div>}
       <nav className="panel ui-label">
         <button
           aria-label="홈으로"
@@ -1167,6 +1249,9 @@ export function Board() {
           }
         >
           <Plus />새 메모
+        </button>
+        <button aria-label="단축키" title="단축키 (Ctrl+/)" onClick={() => showKeys(true)}>
+          <Keyboard />
         </button>
       </nav>
     </>

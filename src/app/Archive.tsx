@@ -101,7 +101,18 @@ export function Archive({
                   .filter((e) => e.day < day.today)
                   .map((e) => (
                     <button key={e.day} onClick={() => go(e.day)}>
-                      <b>{e.day}</b>메모 {e.count} · 일정 {e.slots}
+                      <b>
+                        {e.day}
+                        <small>
+                          메모 {e.count}
+                          {e.slots ? " · 일정 " + e.slots : ""}
+                        </small>
+                      </b>
+                      {e.titles?.map((t, i) => (
+                        <span key={i} className="title">
+                          {t}
+                        </span>
+                      ))}
                     </button>
                   ))}
               </>

@@ -73,6 +73,16 @@ impl Store {
         dates.sort_by(|a, b| b.cmp(a));
         dates
     }
+    /// 메모의 첫 글 줄. 목록 기호와 체크박스는 뗀다.
+    fn title(&self, m: &V) -> Option<String> {
+        if let Some(name) = m["file"]["name"].as_str() {
+            return Some(name.into());
+        }
+        let p = self.path(m).ok()?;
+        let md = fs::read_to_string(format!("{}.md", p.display())).ok()?;
+        let line = md.lines().map(heading).find(|l| !l.is_empty())?;
+        Some(line.chars().take(40).collect())
+    }
     fn backups(&self) -> Vec<String> {
         let mut days = vec![];
         if let Ok(entries) = fs::read_dir(self.root.join("백업")) {
@@ -89,11 +99,23 @@ impl Store {
         days
     }
     pub fn calendar(&self) -> V {
-        let entries:Vec<_>=self.dates().iter().filter_map(|d|{
- let b=read(self.dir(d).join("board.json")).ok()?;
- let slots=read(self.dir(d).join("timetable.json")).unwrap_or_default();
- Some(json!({"day":d,"count":b["memos"].as_array()?.len(),"slots":slots["blocks"].as_array().map_or(0,Vec::len)}))
- }).collect();
+        // 최근 60일만 메모 제목 세 개를 읽어 목록에 보인다(나머지는 개수만).
+        let entries: Vec<_> = self
+            .dates()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let b = read(self.dir(d).join("board.json")).ok()?;
+                let slots = read(self.dir(d).join("timetable.json")).unwrap_or_default();
+                let memos = b["memos"].as_array()?;
+                let titles: Vec<String> = if i < 60 {
+                    memos.iter().filter_map(|m| self.title(m)).take(3).collect()
+                } else {
+                    vec![]
+                };
+                Some(json!({"day":d,"count":memos.len(),"slots":slots["blocks"].as_array().map_or(0,Vec::len),"titles":titles}))
+            })
+            .collect();
         json!({"days":entries,"backups":self.backups(),"undo":self.undo_info().is_ok()})
     }
     fn backup(&self, name: &str) -> Result<()> {
@@ -301,5 +323,38 @@ mod tests {
         assert_eq!(fs::read_dir(s.dir(&day).join("images")).unwrap().count(), 1);
         assert!(s.restore_zip("../bad").is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// "## 제목", "- [ ] 할 일", "1. 항목" → 글만.
+fn heading(line: &str) -> String {
+    let mut t = line.trim();
+    for p in ["#", ">", "*", "-", "+"] {
+        while let Some(r) = t.strip_prefix(p) {
+            t = r.trim_start();
+        }
+    }
+    for p in ["[ ]", "[x]", "[X]"] {
+        if let Some(r) = t.strip_prefix(p) {
+            t = r.trim_start();
+        }
+    }
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits > 0 && t[digits..].starts_with(". ") {
+        t = &t[digits + 2..];
+    }
+    t.replace("**", "").replace('`', "").trim().to_string()
+}
+
+#[cfg(test)]
+mod title_tests {
+    #[test]
+    fn heading() {
+        assert_eq!(super::heading("## 주간 회의"), "주간 회의");
+        assert_eq!(super::heading("* [ ] 보고서"), "보고서");
+        assert_eq!(super::heading("- [x] 끝남"), "끝남");
+        assert_eq!(super::heading("12. 열두째"), "열두째");
+        assert_eq!(super::heading("```"), "");
+        assert_eq!(super::heading("**결정:** 금요일"), "결정: 금요일");
     }
 }

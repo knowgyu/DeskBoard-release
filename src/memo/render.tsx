@@ -1,5 +1,6 @@
 import { api } from "../ipc";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import { Copy, Check } from "lucide-react";
 import type { Block, Inline, Cell } from "../model";
 
 const content = (c: Cell) =>
@@ -166,7 +167,7 @@ export function Blocks({ blocks, check, images }: Props) {
               item = <blockquote>{v}</blockquote>;
               break;
             case "codeBlock":
-              item = <pre>{v}</pre>;
+              item = <Code text={plain(c as string | Inline[])}>{v}</Code>;
               break;
             case "image":
               item = images?.[p.url] ? (
@@ -191,5 +192,31 @@ export function Blocks({ blocks, check, images }: Props) {
         );
       })}
     </>
+  );
+}
+
+/** 코드 블록. 마우스를 올리면 오른쪽 위에 복사 버튼이 뜬다. */
+function Code({ text, children }: { text: string; children: ReactNode }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div className="code">
+      <pre>{children}</pre>
+      <button
+        className="copy"
+        aria-label="코드 복사"
+        title="복사"
+        onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          void navigator.clipboard.writeText(text).then(() => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1200);
+          });
+        }}
+      >
+        {done ? <Check size={14} /> : <Copy size={14} />}
+      </button>
+    </div>
   );
 }

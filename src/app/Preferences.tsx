@@ -58,6 +58,16 @@ export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
         ))}
       </div>
       <label className="row">
+        빈 곳 끌기
+        <select
+          value={p.drag}
+          onChange={(e) => change({ drag: e.target.value as Prefs["drag"] })}
+        >
+          <option value="pan">판 이동 (Shift: 상자 선택)</option>
+          <option value="select">상자 선택 (Space: 판 이동)</option>
+        </select>
+      </label>
+      <label className="row">
         테마
         <select
           value={p.theme}

@@ -49,6 +49,9 @@
    단축키 표시는 숨기고 이름·설명을 한 줄로 둔다. */
 .bn-mantine .bn-suggestion-menu {
   min-width: 280px;
+  /* 화면 높이만큼 늘어나 제목 표시줄까지 닿지 않게 줄인다. */
+  max-height: 320px !important;
+  min-height: 0 !important;
 }
 .bn-mantine .bn-suggestion-menu-item .bn-mt-suggestion-menu-item-section[data-position="right"] {
   display: none;
