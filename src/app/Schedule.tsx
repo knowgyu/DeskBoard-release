@@ -141,9 +141,11 @@ export function Schedule({
       });
     load();
     const off = api.on("slots_changed", load);
+    window.addEventListener("deskboard:slots", load);
     return () => {
       active = false;
       off.then((f) => f());
+      window.removeEventListener("deskboard:slots", load);
     };
   }, [d]);
   useEffect(() => {

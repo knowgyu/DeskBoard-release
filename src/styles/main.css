@@ -726,12 +726,34 @@ article.moving {
   bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
-  padding: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-pop);
+  animation: appear var(--dur-base) var(--ease-out);
   background: var(--band);
   color: var(--band-ink);
   border-radius: var(--radius-pill);
   z-index: 12;
 }
+.offer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: inherit;
+}
+.offer button:hover {
+  background: color-mix(in srgb, var(--band-ink) 12%, transparent);
+}
+.offer .chip svg {
+  color: var(--band-spark);
+}
+
 
 .settings :is(input, select) {
   background: var(--surface);
@@ -1141,4 +1163,75 @@ article.edit .stamp {
   padding: 0;
   display: grid;
   place-items: center;
+}
+
+/* FR-69 질문하듯 찾기 */
+.search .ask {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+}
+.search .ask:hover {
+  background: var(--surface);
+}
+.answer {
+  position: fixed;
+  z-index: 40;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 32px));
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop);
+  animation: appear var(--dur-base) var(--ease-out);
+}
+.answer > div {
+  flex: 1;
+  min-width: 0;
+}
+.answer p {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+.answer .muted {
+  color: var(--ink-muted);
+}
+.answer .spark {
+  flex: none;
+  margin-top: 4px;
+  color: var(--accent);
+}
+.answer .sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.answer .sources button {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.answer .sources small {
+  color: var(--ink-muted);
+}
+.answer .x {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
 }

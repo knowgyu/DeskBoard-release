@@ -1002,6 +1002,57 @@ pub async fn ai_split(app: AppHandle, id: String) -> Result<Vec<V>> {
     .map_err(|_| ERR.to_string())?
 }
 
+/// FR-69: 지난 메모에서 질문의 답 한 줄과 출처. 사용자가 누를 때만 부른다.
+/// 후보는 기기 안 검색으로 추리고, 보낼 때마다 민감 정보 검사(FR-64)를 거친다.
+#[tauri::command]
+pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let q: String = question.trim().chars().take(200).collect();
+        let terms = suggest::ask_terms(&q);
+        if terms.is_empty() {
+            return Ok(json!({"answer":null,"reason":"무엇을 찾을지 알 수 없어요"}));
+        }
+        // 질문도 AI로 가는 글이다(FR-64).
+        if !crate::core::sensitive::fingerprints(&q, b"question").is_empty() {
+            return Ok(json!({"answer":null,"reason":"질문에 민감한 정보가 있어 보내지 않았어요"}));
+        }
+        let (root, cfg, sent) = {
+            let mut s = db(&app).lock().map_err(|_| ERR)?;
+            let cfg = config(&s.root);
+            if !ready(&cfg) {
+                return Err("AI 연결이 꺼져 있어요".into());
+            }
+            let mut memos = vec![];
+            for (id, day) in super::index::candidates(&s, &terms, suggest::ASK_MAX_MEMOS * 2)? {
+                let board = if day == s.day { s.board.clone() } else { read(s.dir(&day).join("board.json"))? };
+                let Some(m) = board["memos"].as_array().and_then(|a| a.iter().find(|m| m["id"] == *id)).cloned() else { continue };
+                let before = s.item(&id).ok().map(|v| v["locked"] == true);
+                let Ok(mut doc) = s.for_ai(&m) else { continue };
+                if before == Some(false) && doc["locked"] == true {
+                    let _ = app.emit("memo_changed", &doc);
+                }
+                doc["day"] = json!(day);
+                memos.push(doc);
+            }
+            (s.root.clone(), cfg, suggest::ask_sent(&memos))
+        };
+        if sent.is_empty() {
+            return Ok(json!({"answer":null,"reason":"관련 메모를 찾지 못했어요"}));
+        }
+        let answer = ask(&root, &cfg, &suggest::ask_schema(), &suggest::ask_prompt(&q, &sent))?;
+        Ok(match suggest::validate_ask(&answer, &sent) {
+            Some((text, ids)) => {
+                let sources: Vec<V> = ids.iter().filter_map(|id| sent.iter().find(|(s, _)| &s.id == id))
+                    .map(|(s, day)| json!({"id":s.id,"day":day,"title":suggest::name(&s.text)})).collect();
+                json!({"answer":text,"sources":sources})
+            }
+            None => json!({"answer":null,"reason":"메모에서 답을 찾지 못했어요"}),
+        })
+    })
+    .await
+    .map_err(|_| ERR.to_string())?
+}
+
 /// Accept the last split of `id`: new memos to the right of it, schedule parts on today's
 /// timetable. The original memo stays. `op` = apply | undo.
 #[tauri::command]

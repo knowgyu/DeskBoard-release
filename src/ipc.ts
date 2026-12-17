@@ -9,6 +9,11 @@ export type Calendar = {
   backups: string[];
 };
 export type Hit = { day: string; id: string; text: string };
+export type Answer = {
+  answer: string | null;
+  reason?: string;
+  sources?: { id: string; day: string; title: string }[];
+};
 export type Prefs = {
   root: string;
   boundary: number;
@@ -19,6 +24,8 @@ export type Prefs = {
   startup: boolean;
   /** 빈 곳을 끌 때: 판 이동(pan) 또는 상자 선택(select). */
   drag: "pan" | "select";
+  /** FR-70: 메모 글로 알림·시간표·체크리스트 제안. */
+  hints?: boolean;
 };
 export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
 export type AiConfig = {
@@ -69,6 +76,8 @@ export const api = {
   tidy: (op: "apply" | "reject" | "undo" | "close", index?: number) =>
     invoke<Suggestions>("ai_tidy", { op, index }),
   split: (id: string) => invoke<Part[]>("ai_split", { id }),
+  /** FR-69: 지난 메모에서 답 한 줄과 출처. */
+  ask: (question: string) => invoke<Answer>("ai_ask", { question }),
   splitApply: (id: string, op: "apply" | "undo") =>
     invoke<string[]>("ai_split_apply", { id, op }),
   prefs: (value?: Prefs) => invoke<Prefs>("preferences", { value }),

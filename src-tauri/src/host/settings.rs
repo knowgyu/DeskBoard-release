@@ -27,9 +27,9 @@ pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
     Ok(target)
 }
 pub fn current(s: &Store) -> V {
-    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan"});
+    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true});
     if let Ok(saved) = read(s.root.join("settings.json")) {
-        for k in ["boundary", "idle", "start", "end", "startup", "theme", "drag"] {
+        for k in ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints"] {
             if !saved[k].is_null() {
                 v[k] = saved[k].clone()
             }
@@ -65,6 +65,7 @@ pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) ->
             || n("end") > 24
             || !matches!(v["theme"].as_str(), Some("light" | "dark" | "system"))
             || !matches!(v["drag"].as_str(), None | Some("pan" | "select"))
+            || !(v["hints"].is_null() || v["hints"].is_boolean())
         {
             return Err(ERR.into());
         }

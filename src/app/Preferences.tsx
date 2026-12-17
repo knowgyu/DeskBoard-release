@@ -68,6 +68,14 @@ export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
         </select>
       </label>
       <label className="row">
+        글에 날짜·시각·목록이 있으면 알림·시간표·체크리스트 제안
+        <input
+          type="checkbox"
+          checked={p.hints !== false}
+          onChange={(e) => change({ hints: e.target.checked })}
+        />
+      </label>
+      <label className="row">
         테마
         <select
           value={p.theme}

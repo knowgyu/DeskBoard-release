@@ -96,6 +96,26 @@ pub fn search(s: &Store, q: &str) -> Result<Vec<V>> {
     tx.commit().map_err(|_| ERR)?;
     query(&c, q).map_err(|_| ERR.into())
 }
+/// FR-69: 질문의 말마다 찾아 많이 걸린 메모부터. 같은 메모가 여러 날에 있으면 가장 최근 날.
+pub fn candidates(s: &Store, terms: &[String], limit: usize) -> Result<Vec<(String, String)>> {
+    let mut score: std::collections::HashMap<String, (usize, String)> = Default::default();
+    for t in terms {
+        let mut seen = std::collections::HashSet::new();
+        for row in search(s, t)? {
+            let (Some(id), Some(day)) = (row["id"].as_str(), row["day"].as_str()) else { continue };
+            let e = score.entry(id.to_owned()).or_insert((0, day.to_owned()));
+            if seen.insert(id.to_owned()) {
+                e.0 += 1;
+            }
+            if day > e.1.as_str() {
+                e.1 = day.to_owned();
+            }
+        }
+    }
+    let mut v: Vec<_> = score.into_iter().collect();
+    v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then_with(|| b.1 .1.cmp(&a.1 .1)));
+    Ok(v.into_iter().take(limit).map(|(id, (_, day))| (id, day)).collect())
+}
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {

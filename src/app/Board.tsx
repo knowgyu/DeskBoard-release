@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Minus, Square, Copy, X, Pin, Search } from "lucide-react";
+import { Minus, Square, Copy, X, Pin, Search, Sparkles, Bell, CalendarClock, ListChecks } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Group, Memo, Point, Block } from "../model";
 import { colors } from "../model";
@@ -12,7 +12,7 @@ import { align, type Mode } from "../board/align";
 import { Frames } from "./Groups";
 import { Shortcuts } from "./Shortcuts";
 import { undoStack, reversible, type Step } from "./undo";
-import type { Calendar, Hit } from "../ipc";
+import type { Answer, Calendar, Hit } from "../ipc";
 import { Settings } from "lucide-react";
 function Title({ day, children }: { day: string; children: React.ReactNode }) {
   const [pin, set] = useState(false);
@@ -120,9 +120,9 @@ import { pasteKind } from "../board/paste";
 import { Home, Plus, Keyboard } from "lucide-react";
 import type { Layout } from "../model";
 type Patch = { id: string } & Partial<Layout>;
-import { Schedule, dropTime, hh } from "./Schedule";
+import { Schedule, dropTime, titleOf } from "./Schedule";
 import { Idle } from "./Idle";
-import { times } from "../memo/time";
+import { nextActions, type Offer } from "../memo/plan";
 import { Preferences } from "./Preferences";
 import type { Prefs } from "../ipc";
 /** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
@@ -169,19 +169,47 @@ export function Board() {
     api.prefs().then(preferences);
   }, []);
 
-  const [offer, suggest] = useState<{ id: string; at: Date }>();
+  const [offer, suggest] = useState<{ id: string; items: Offer[] }>();
+  /** FR-70: 글에 든 날짜·시각·목록으로 알림·시간표·체크리스트를 제안한다. 한 번 보인 제안은 다시 묻지 않는다. */
   function propose(m: Memo) {
-    const now = new Date();
-    const t = times(m.md).find(
-      (n) =>
-        n > now.getHours() * 60 + now.getMinutes() + 5 &&
-        !m.asked?.includes(hh(n)),
+    const d = latest.current;
+    if (!d || d.day !== d.today || prefs?.hints === false || m.editLock || m.kind !== "text") return;
+    const items = nextActions(m.md, {
+      today: d.today,
+      now: new Date(),
+      asked: m.asked ?? [],
+      open: [prefs?.start ?? 7, prefs?.end ?? 19],
+    }).filter((o) => o.kind !== "alarm" || !m.alarm || m.alarm.fired);
+    if (!items.length) return;
+    patch([{ id: m.id, asked: [...(m.asked ?? []), ...items.map((o) => o.key)] }]);
+    suggest({ id: m.id, items });
+  }
+  async function take(o: Offer) {
+    const m = latest.current?.memos.find((x) => x.id === offer?.id);
+    if (!m) return;
+    suggest((v) => v && { ...v, items: v.items.filter((x) => x !== o) });
+    if (o.kind === "alarm") return patch([{ id: m.id, alarm: { at: o.at.toISOString(), fired: false } }]);
+    if (o.kind === "slot") {
+      const rows = await api.slots(o.day);
+      await api.slots(o.day, [
+        ...rows,
+        { id: crypto.randomUUID(), start: o.start, end: o.end, title: titleOf(m.md), memo: m.id, alert: true },
+      ]);
+      window.dispatchEvent(new Event("deskboard:slots"));
+      return say("시간표에 넣었어요");
+    }
+    const { BlockNoteEditor } = await import("@blocknote/core");
+    const blocks = BlockNoteEditor.create().tryParseMarkdownToBlocks(o.md) as Block[];
+    const before = { blocks: m.blocks, md: m.md };
+    const saved = await api.save(m, blocks, o.md).catch((e) => (say(String(e)), null));
+    if (!saved) return;
+    changed(saved);
+    history.current.push(
+      reversible(
+        async () => changed(await api.save(latest.current!.memos.find((x) => x.id === m.id)!, blocks, o.md)),
+        async () => changed(await api.save(latest.current!.memos.find((x) => x.id === m.id)!, before.blocks as Block[], before.md)),
+      ),
     );
-    if (t === undefined || (m.alarm && !m.alarm.fired)) return;
-    const at = new Date();
-    at.setHours(0, t - 5, 0, 0);
-    patch([{ id: m.id, asked: [...(m.asked ?? []), hh(t)] }]);
-    suggest({ id: m.id, at });
   }
   function reveal(d: Day, m: Memo) {
     if (!m.group || !d.groups?.some(g => g.id === m.group && g.collapsed)) return;
@@ -225,6 +253,14 @@ export function Board() {
   const [all, globalSearch] = useState(false);
   const [query, find] = useState("");
   const [hits, results] = useState<Hit[]>([]);
+  /** FR-69: 모든 날 찾기에서 "AI에게 묻기"를 눌렀을 때의 답. 검색어가 바뀌면 지운다. */
+  const [answer, reply] = useState<(Answer & { q: string; busy?: boolean }) | undefined>();
+  async function askAi() {
+    const q = query.trim();
+    reply({ q, answer: null, busy: true });
+    const a = await api.ask(q).catch((e) => ({ answer: null, reason: String(e) }) as Answer);
+    reply((v) => (v?.q === q ? { ...a, q } : v));
+  }
   const [preparing, prepare] = useState(false);
   const [flash, roll] = useState(false);
   // 하루 넘기기 되살리기 버튼은 오늘 판을 한 번 고치면 숨긴다(#10).
@@ -1275,6 +1311,11 @@ export function Board() {
               }
             }}
           />
+          {all && ai.ready && query.trim().length >= 2 && (
+            <button className="ask" title="AI에게 묻기 (지난 메모에서 답 찾기)" aria-label="AI에게 묻기" onClick={() => void askAi()}>
+              <Sparkles size={14} />
+            </button>
+          )}
           {preparing ? (
             <span className="preparing ui-label">검색 준비 중…</span>
           ) : (
@@ -1291,6 +1332,32 @@ export function Board() {
         </button>
       </Title>
       <Idle />
+      {answer && all && answer.q === query.trim() && (
+        <div className="answer ui-body" role="status">
+          <Sparkles size={16} className="spark" />
+          <div>
+            {answer.busy ? (
+              <p className="muted">지난 메모에서 찾는 중…</p>
+            ) : answer.answer ? (
+              <>
+                <p>{answer.answer}</p>
+                <div className="sources">
+                  {answer.sources?.map((s) => (
+                    <button key={s.id + s.day} onClick={() => go(s.day, s.id)}>
+                      {s.title} <small>{s.day.slice(5).replace("-", "/")}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="muted">{answer.reason ?? "메모에서 답을 찾지 못했어요"}</p>
+            )}
+          </div>
+          <button className="x" aria-label="닫기" onClick={() => reply(undefined)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {!past && (
         <Schedule
           start={prefs?.start}
@@ -1317,21 +1384,14 @@ export function Board() {
           glow={glow}
         />
       )}
-      {offer && !past && !day.memos.find(m => m.id === offer.id)?.editLock && (
+      {offer && offer.items.length > 0 && !past && !day.memos.find(m => m.id === offer.id)?.editLock && (
         <div className="offer ui-label">
-          <button
-            onClick={() => {
-              patch([
-                {
-                  id: offer.id,
-                  alarm: { at: offer.at.toISOString(), fired: false },
-                },
-              ]);
-              suggest(undefined);
-            }}
-          >
-            {offer.at.toTimeString().slice(0, 5)}에 알림 걸기
-          </button>
+          {offer.items.map((o) => (
+            <button key={o.key} className="chip" onClick={() => void take(o)}>
+              {o.kind === "alarm" ? <Bell size={14} /> : o.kind === "slot" ? <CalendarClock size={14} /> : <ListChecks size={14} />}
+              {o.label}
+            </button>
+          ))}
           <button onClick={() => suggest(undefined)}>
             <X />
           </button>
