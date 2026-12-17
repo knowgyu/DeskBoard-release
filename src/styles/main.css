@@ -413,6 +413,14 @@ article:is(:hover, [data-selected="true"]) .stamp {
 article:is(:hover, :focus-within) .grip::after {
   opacity: 1;
 }
+.menu select {
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
 .menu {
   position: absolute;
   right: 0;

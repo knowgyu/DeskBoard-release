@@ -413,17 +413,28 @@ export function AiPrefs() {
               {testing ? "확인 중…" : "연결 확인"}
             </button>
           </div>
-          <label className="row">
-            보낸 내용 마지막 1건 남기기
-            <input
-              type="checkbox"
-              checked={draft.log}
-              onChange={(e) => save({ ...draft, log: e.target.checked })}
-            />
-          </label>
+          <small>아침 정리는 어제 판의 글(고정·꺼낸 메모는 참고용), 나누기는 선택한 글만 보내요. 이미지·AI 제외·편집 잠금 메모는 빼요.</small>
+          <small>자동 감지는 민감한 정보를 놓칠 수 있어요. 중요한 메모는 직접 AI에서 제외해 주세요.</small>
         </>
       )}
       {result && <small role="status">{result}</small>}
+      {(draft.kind === "claude" || draft.kind === "codex") && !cfg.ok && /로그인/.test(result) && (
+        <div className="row">
+          <small>열리는 창에서 로그인한 뒤 다시 "연결 확인"을 눌러 주세요</small>
+          <button onClick={() => api.aiLogin().catch((e) => setResult(String(e)))}>로그인 창 열기</button>
+          {/* Claude Code 로그인이 없을 때: Codex는 데스크톱 앱 로그인을 그대로 쓰므로 바로 바꿔 볼 수 있다. */}
+          {draft.kind === "claude" && cfg.found?.codex && (
+            <button
+              onClick={async () => {
+                await save({ ...draft, kind: "codex", model: "" });
+                await check();
+              }}
+            >
+              Codex 앱으로 바꾸기
+            </button>
+          )}
+        </div>
+      )}
       {detail && (detail.exe || detail.said) && (
         // 회사 PC처럼 여기서 확인할 수 없는 환경에서 원인을 알 수 있게, 실행한 파일과 그 답을 보인다.
         <details className="ai-detail ui-small">

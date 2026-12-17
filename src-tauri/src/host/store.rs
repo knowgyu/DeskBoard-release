@@ -1,4 +1,4 @@
-use crate::core::layout::*;
+use crate::core::{layout::*, sensitive};
 use chrono::Local;
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
@@ -11,6 +11,10 @@ use ulid::Ulid;
 
 pub type Result<T> = std::result::Result<T, String>;
 pub const ERR: &str = "저장할 수 없어요";
+pub const EDIT_LOCK: &str = "편집 잠금을 먼저 풀어 주세요";
+pub fn editable(m: &V) -> Result<()> {
+    if m["editLock"] == true { Err(EDIT_LOCK.into()) } else { Ok(()) }
+}
 pub fn read(path: impl AsRef<Path>) -> Result<V> {
     serde_json::from_slice(&fs::read(path).map_err(|_| "파일을 읽을 수 없어요")?)
         .map_err(|_| "파일 형식을 확인해 주세요".into())
@@ -29,7 +33,7 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub fn write(path: &Path, v: &V) -> Result<()> {
     atomic(path, v.to_string().as_bytes())
 }
-fn hash(md: &str) -> String {
+pub(super) fn hash(md: &str) -> String {
     format!("sha256:{:x}", Sha256::digest(md.as_bytes()))
 }
 pub struct Store {
@@ -164,11 +168,16 @@ impl Store {
             return Err(ERR.into());
         }
         let path = root.join("days").join(&day).join("board.json");
-        let board = if path.exists() {
+        let mut board = if path.exists() {
             read(path)?
         } else {
             json!({"v":1,"day":day,"view":{"x":0,"y":0,"zoom":1},"memos":[]})
         };
+        for m in board["memos"].as_array_mut().ok_or(ERR)? {
+            if m["locked"] == true && m["lockedBy"] != "auto" {
+                m["lockedBy"] = json!("user");
+            }
+        }
         let s = Self { root, day, board };
         if !s.board["memos"].is_array() {
             return Err(ERR.into());
@@ -215,6 +224,9 @@ impl Store {
         doc.as_object_mut()
             .ok_or(ERR)?
             .extend(m.as_object().ok_or(ERR)?.clone());
+        if doc["locked"] == true && doc["lockedBy"] != "auto" {
+            doc["lockedBy"] = json!("user");
+        }
         Ok(doc)
     }
     pub fn load(&self, day: Option<String>) -> Result<V> {
@@ -236,8 +248,18 @@ impl Store {
         Ok(b)
     }
     pub fn create(&mut self, at: V, kind: &str, payload: V) -> Result<V> {
+        self.create_from(at, kind, payload, None)
+    }
+    pub fn create_from(&mut self, at: V, kind: &str, payload: V, source: Option<&str>) -> Result<V> {
         let id = format!("m_{}", Ulid::new());
         let mut m = json!({"id":id,"home":self.day,"x":at["x"].as_f64().ok_or(ERR)?,"y":at["y"].as_f64().ok_or(ERR)?,"w":240,"h":null,"z":self.items().iter().filter_map(|m| m["z"].as_f64()).fold(0.0, f64::max) as i64 + 1,"color":"white","pinned":false,"locked":false,"carried":false,"kind":kind,"torn":null,"alarm":null});
+        if let Some(source) = source {
+            let original = self.item(source)?;
+            if original["locked"] == true {
+                m["locked"] = json!(true);
+                m["lockedBy"] = if original["lockedBy"] == "auto" { json!("auto") } else { json!("user") };
+            }
+        }
         let mut text = payload.as_str().unwrap_or("").to_owned();
         let mut data = None;
         if kind == "file" {
@@ -279,6 +301,7 @@ impl Store {
         } else {
             json!([{"id":bid,"type":"paragraph","content":text}])
         };
+        sensitive::protect(&mut m, &self.parts(&text)?);
         self.save_doc(&m, blocks, &text, None)?;
         self.board["memos"]
             .as_array_mut()
@@ -306,12 +329,81 @@ impl Store {
         write(&p.with_extension("blocks.json"), &doc)?;
         fs::remove_file(journal).map_err(|_| ERR.into())
     }
-    pub fn save(&self, id: &str, blocks: V, md: &str, expected: &str) -> Result<V> {
+    fn parts(&self, md: &str) -> Result<Vec<String>> {
+        let file = self.root.join(".deskboard/sensitive.salt");
+        let salt = match fs::read(&file) {
+            Ok(bytes) if bytes.len() == 32 => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut bytes = vec![0; 32];
+                getrandom::fill(&mut bytes).map_err(|_| ERR)?;
+                atomic(&file, &bytes)?;
+                bytes
+            }
+            _ => return Err(ERR.into()),
+        };
+        Ok(sensitive::fingerprints(md, &salt))
+    }
+
+    // 제외를 먼저 저장한다. 문서 저장이 중단되어도 새 본문이 무방비로 남지 않는다.
+    fn protect_current(&mut self, id: &str, md: &str) -> Result<()> {
+        let mut m = self.item(id)?.clone();
+        sensitive::protect(&mut m, &self.parts(md)?);
+        if self.item(id)? != &m {
+            self.set_protection(id, m)?;
+        }
+        Ok(())
+    }
+
+    fn set_protection(&mut self, id: &str, m: V) -> Result<()> {
+        let mut board = self.board.clone();
+        let item = board["memos"].as_array_mut().ok_or(ERR)?.iter_mut()
+            .find(|x| x["id"] == id).ok_or(ERR)?;
+        *item = m;
+        write(&self.dir(&self.day).join("board.json"), &board)?;
+        self.board = board;
+        Ok(())
+    }
+
+    pub fn release_sensitive(&mut self, id: &str) -> Result<V> {
+        let mut m = self.item(id)?.clone();
+        let doc = self.memo(&m)?;
+        if m["locked"] != true || doc["md_changed"] == true {
+            return Err("메모를 다시 연 뒤 확인해 주세요".into());
+        }
+        let parts = self.parts(doc["md"].as_str().ok_or(ERR)?)?;
+        sensitive::release(&mut m, &parts);
+        self.set_protection(id, m)?;
+        self.memo(self.item(id)?)
+    }
+
+    // 이월된 메모는 오늘 판의 최신 보호 상태를 따른다. 같은 본문을 검사하고 전송한다.
+    pub fn for_ai(&mut self, source: &V) -> Result<V> {
+        let id = source["id"].as_str().ok_or(ERR)?;
+        let current = self.item(id).ok().cloned();
+        let mut doc = self.memo(current.as_ref().unwrap_or(source))?;
+        let md = doc["md"].as_str().ok_or(ERR)?;
+        if current.is_some() {
+            self.protect_current(id, md)?;
+            let meta = self.item(id)?;
+            doc.as_object_mut().ok_or(ERR)?.extend(meta.as_object().ok_or(ERR)?.clone());
+        } else {
+            let parts = self.parts(md)?;
+            sensitive::protect(&mut doc, &parts);
+        }
+        Ok(doc)
+    }
+    pub fn save(&mut self, id: &str, blocks: V, md: &str, expected: &str) -> Result<V> {
         let m = self.item(id)?;
         let old = self.memo(m)?;
+        // FR-61: 외부 Markdown 재해석은 원문을 바꾸지 않는다.
+        if old["md_changed"] != true || md != expected {
+            editable(m)?;
+        }
         if old["md"] != expected {
             return Err("밖에서 고친 메모가 있어요".into());
         }
+        self.protect_current(id, md)?;
+        let m = self.item(id)?;
         self.save_doc(m, blocks, md, Some(&old))?;
         super::index::update(self, id, md);
         self.memo(m)
@@ -325,12 +417,19 @@ impl Store {
                 .iter_mut()
                 .find(|m| m["id"] == change["id"])
                 .ok_or(ERR)?;
+            if change.as_object().ok_or(ERR)?.keys().any(|k| !matches!(k.as_str(), "id" | "editLock" | "locked")) {
+                editable(m)?;
+            }
             for (k, v) in change.as_object().ok_or(ERR)? {
                 if k == "id" {
                     continue;
                 }
                 if !valid_patch(k, v) {
                     return Err(ERR.into());
+                }
+                if k == "locked" {
+                    if v != true { return Err("AI 제외는 직접 확인 후 풀어 주세요".into()); }
+                    m["lockedBy"] = json!("user");
                 }
                 m[k] = v.clone()
             }
@@ -358,6 +457,7 @@ impl Store {
             fs::remove_file(file).map_err(|_| ERR.into())
         } else {
             let m = self.item(id)?;
+            editable(m)?;
             write(
                 &file,
                 &json!({"day":self.day,"deleted":Local::now().to_rfc3339(),"memo":m}),
@@ -415,6 +515,56 @@ mod tests {
             "https://example.org"
         );
         fs::remove_dir_all(dir).unwrap()
+    }
+    #[test]
+    fn FR64_store_recheck_release_and_legacy() {
+        let root = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(root.clone()).unwrap();
+        let text = "password: fakevalue";
+        let m = s.create(json!({"x":0,"y":0}), "text", json!(text)).unwrap();
+        let id = m["id"].as_str().unwrap();
+        assert_eq!(m["lockedBy"],"auto");
+        for key in ["locked", "lockedBy", "sensitiveOk"] {
+            assert!(s.patch(vec![json!({"id":id,(key):false})]).is_err());
+        }
+        let released = s.release_sensitive(id).unwrap();
+        assert_eq!(released["locked"],false);
+        let mut s = Store::open(root.clone()).unwrap();
+        let same = "password: fakevalue\nother line";
+        assert_eq!(s.save(id,json!([]),same,text).unwrap()["locked"],false);
+        assert_eq!(s.save(id,json!([]),"password: another",same).unwrap()["lockedBy"],"auto");
+        s.patch(vec![json!({"id":id,"locked":true})]).unwrap();
+        assert_eq!(s.save(id,json!([]),"safe","password: another").unwrap()["lockedBy"],"user");
+        s.board["memos"][0].as_object_mut().unwrap().remove("lockedBy");
+        s.commit().unwrap();
+        let mut s = Store::open(root.clone()).unwrap();
+        assert_eq!(s.item(id).unwrap()["lockedBy"],"user");
+        let copy = s.create_from(json!({"x":0,"y":0}),"text",json!("safe"),Some(id)).unwrap();
+        assert_eq!(copy["lockedBy"],"user");
+        assert_eq!(copy["locked"],true);
+        s.release_sensitive(id).unwrap();
+        fs::write(s.path(&m).unwrap().with_extension("md"),"password: external").unwrap();
+        assert_eq!(s.for_ai(&m).unwrap()["lockedBy"],"auto");
+        assert!(s.release_sensitive(id).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn FR63_lock_persists_and_blocks_writes() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let m = s.create(json!({"x":1,"y":2}), "text", json!("test")).unwrap();
+        let id = m["id"].as_str().unwrap();
+        assert!(m.get("editLock").is_none());
+        s.patch(vec![json!({"id":id,"editLock":true})]).unwrap();
+        let mut s = Store::open(dir.clone()).unwrap();
+        assert!(s.patch(vec![json!({"id":id,"editLock":false,"x":3})]).is_err());
+        assert!(s.save(id,json!([]),"new","test").is_err());
+        assert!(s.trash(id,false).is_err());
+        s.patch(vec![json!({"id":id,"locked":true})]).unwrap();
+        assert_eq!(s.item(id).unwrap()["editLock"],true);
+        fs::write(s.path(&m).unwrap().with_extension("md"),"outside").unwrap();
+        s.save(id,json!([]),"outside","outside").unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn FR21_check_keeps_written_time() {

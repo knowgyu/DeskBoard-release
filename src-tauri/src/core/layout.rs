@@ -3,6 +3,21 @@
 mod tests {
     use super::*;
     #[test]
+    fn FR65_optional_collapsed_boolean() {
+        let mut g = serde_json::json!([{"id":"g_1","title":"g","color":"blue"}]);
+        assert!(valid_groups(&g));
+        g[0]["collapsed"] = true.into();
+        assert!(valid_groups(&g));
+        g[0]["collapsed"] = "true".into();
+        assert!(!valid_groups(&g));
+    }
+    #[test]
+    fn FR63_edit_lock_is_separate() {
+        assert!(valid_patch("editLock", &serde_json::json!(true)));
+        assert!(!valid_patch("editLock", &serde_json::json!(1)));
+        assert!(valid_patch("locked", &serde_json::json!(true)));
+    }
+    #[test]
     fn FR61_valid_paths() {
         assert!(valid_id("m_01JFV2XZ6CZKJZ27KJAVPX5000"));
         assert!(!valid_id("m_../bad"));
@@ -44,6 +59,7 @@ pub fn valid_groups(v: &serde_json::Value) -> bool {
         && list.iter().all(|g| {
             g["id"].as_str().is_some_and(|id| valid_group(id) && seen.insert(id.to_string()))
                 && g["title"].as_str().is_some_and(|t| t.chars().count() <= 60)
+                && g.get("collapsed").is_none_or(serde_json::Value::is_boolean)
                 && valid_patch("color", &g["color"])
         })
 }
@@ -66,7 +82,7 @@ pub fn valid_patch(k: &str, v: &serde_json::Value) -> bool {
         "asked" => v
             .as_array()
             .is_some_and(|a| a.iter().all(serde_json::Value::is_string)),
-        "pinned" | "locked" | "pasted" => v.is_boolean(),
+        "editLock" | "pinned" | "locked" | "pasted" => v.is_boolean(),
         "group" => v.is_null() || v.as_str().is_some_and(valid_group),
         _ => false,
     }

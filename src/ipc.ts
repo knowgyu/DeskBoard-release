@@ -26,7 +26,6 @@ export type AiConfig = {
   url: string;
   model: string;
   ok: boolean;
-  log: boolean;
   has_key?: boolean;
   where?: string;
   found?: Record<string, boolean>;
@@ -64,6 +63,8 @@ export const api = {
   ai: (value?: AiConfig, key?: string) =>
     invoke<AiConfig>("ai_settings", { value, key }),
   aiTest: () => invoke<AiConfig>("ai_test"),
+  /** Claude Code·Codex CLI의 로그인 창을 연다. */
+  aiLogin: () => invoke<void>("ai_login"),
   suggestions: () => invoke<Suggestions>("ai_suggestions"),
   tidy: (op: "apply" | "reject" | "undo" | "close", index?: number) =>
     invoke<Suggestions>("ai_tidy", { op, index }),
@@ -130,10 +131,11 @@ export const api = {
     invoke<string>("image", { id, url, day }),
   day: (day?: string) => invoke<Day>("load_day", { day }),
   note: () => invoke<Memo>("load_day"),
-  create: (at: Point, kind = "text", payload: unknown = "") =>
-    invoke<Memo>("create_memo", { at, kind, payload }),
+  create: (at: Point, kind = "text", payload: unknown = "", source?: string) =>
+    invoke<Memo>("create_memo", { at, kind, payload, source }),
   save: (m: Memo, blocks: Block[], md: string) =>
     invoke<Memo>("save_memo", { id: m.id, expected: m.md, blocks, md }),
+  releaseSensitive: (id: string) => invoke<Memo>("release_sensitive", { id }),
   layout: (changes: ({ id: string } & Partial<Layout>)[]) =>
     invoke<void>("update_layout", { changes }),
   remove: (id: string) => invoke<void>("delete_memo", { id }),

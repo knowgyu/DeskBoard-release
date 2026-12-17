@@ -31,10 +31,14 @@ pub fn show(app: &AppHandle) {
 /// 주 모니터 오른쪽 위로 계단처럼 데려온다. all이면 모든 꺼낸 메모를 데려온다.
 /// 옮긴 창 수를 돌려준다.
 pub fn gather(app: &AppHandle, all: bool) -> usize {
+    let locked: Vec<_> = app.state::<Mutex<Store>>().lock().map(|s|
+        s.items().iter().filter(|m| m["editLock"] == true)
+            .filter_map(|m| m["id"].as_str().map(|id| format!("tearout-{id}"))).collect()
+    ).unwrap_or_default();
     let wins: Vec<_> = app
         .webview_windows()
         .into_iter()
-        .filter(|(l, _)| l.starts_with("tearout-"))
+        .filter(|(l, _)| l.starts_with("tearout-") && !locked.contains(l))
         .map(|(_, w)| w)
         .collect();
     let Some(first) = wins.first() else { return 0 };
@@ -88,7 +92,7 @@ pub fn note(app: &AppHandle, m: &Value) -> tauri::Result<WebviewWindow> {
     .visible(false)
     .shadow(true)
     .skip_taskbar(true)
-    .resizable(true)
+    .resizable(m["editLock"] != true)
     .min_inner_size(160., 32.)
     .max_inner_size(1600., 4000.)
     .inner_size(
@@ -130,7 +134,9 @@ pub fn init(
     } else {
         String::new()
     };
+    let place_first = probe && std::env::var_os("DESK_TEST_MONITOR").is_some();
     let board = WebviewWindowBuilder::new(app, "board", WebviewUrl::App("index.html".into()))
+        .visible(!place_first)
         .initialization_script(if test == "blur-off" {
             "addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.noBlur='1')"
         } else {
@@ -174,6 +180,7 @@ pub fn init(
             board.maximize()?;
         }
     }
+    if place_first { board.show()?; }
     let b = board.clone();
     board.on_window_event(move |ev| {
         if matches!(
@@ -294,6 +301,9 @@ fn move_note(
 ) -> Result<()> {
     let db = app.state::<Mutex<Store>>();
     let board = app.get_webview_window("board").ok_or(ERR)?;
+    if !matches!(op, "hide" | "cancel") {
+        super::store::editable(db.lock().map_err(|_| ERR)?.item(id)?)?;
+    }
     let label = format!("tearout-{id}");
     let win = if let Some(w) = app.get_webview_window(&label) {
         w
@@ -375,7 +385,12 @@ fn move_note(
             .iter()
             .position(|v| v["id"] == id)
             .ok_or(ERR)?;
-        store.board["memos"][index] = m.clone();
+        let current = &mut store.board["memos"][index];
+        super::store::editable(current)?;
+        for field in ["x", "y", "torn", "pinned"] {
+            current[field] = m[field].clone();
+        }
+        m = current.clone();
         store.commit()?;
         store.memo(&m)?
     };

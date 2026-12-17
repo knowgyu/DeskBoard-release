@@ -1,7 +1,7 @@
 import { Idle } from "./Idle";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
-import { Pin, Minus, X } from "lucide-react";
+import { Pin, Minus, X, Lock, LockOpen } from "lucide-react";
 import { api } from "../ipc";
 import { Blocks, Link, textOf, toggle, markdown } from "../memo/render";
 import { Entry } from "../editor/Entry";
@@ -59,7 +59,7 @@ function Note() {
     const keep = () => {
       clearTimeout(t);
       t = window.setTimeout(() => {
-        if (!memo || memo.torn?.collapsed || innerHeight < 64) return;
+        if (!memo || memo.editLock || memo.torn?.collapsed || innerHeight < 64) return;
         const w = Math.round(innerWidth),
           h = Math.round(innerHeight);
         if (w !== memo.w || h !== memo.h) api.layout([{ id: memo.id, w, h }]);
@@ -75,7 +75,7 @@ function Note() {
   const m = memo;
   const fold = m.torn?.collapsed;
   const handle = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    if (m.editLock || e.button !== 0 || (e.target as Element).closest("button")) return;
     const el = e.currentTarget,
       x = e.clientX,
       y = e.clientY;
@@ -103,15 +103,30 @@ function Note() {
     >
       <div
         className="handle memo-meta"
+        title={m.editLock ? "편집하려면 잠금을 풀어 주세요" : undefined}
         onPointerDown={handle}
-        onDoubleClick={() => api.drag(m.id, "fold")}
+        onDoubleClick={() => !m.editLock && api.drag(m.id, "fold")}
       >
         <Pin size={14} />
         <span>{textOf(m.blocks).split("\n").find((l) => l.trim()) ?? m.file?.name ?? ""}</span>
-        <button aria-label="접기" onClick={() => api.drag(m.id, "fold")}>
+        <button title={m.locked ? "AI 제외 풀기" : "AI에 보내지 않기"}
+          aria-pressed={m.locked}
+          onClick={() => {
+            if (!m.locked) return api.layout([{ id: m.id, locked: true }]);
+            if (m.lockedBy === "auto" && !window.confirm("민감한 정보가 있을 수 있어요. 이 메모를 AI에 보내도 될까요?")) return;
+            api.releaseSensitive(m.id).catch(() => window.alert("메모를 다시 연 뒤 확인해 주세요."));
+          }}>
+          {m.lockedBy === "auto" ? "자동 제외" : m.locked ? "AI 제외" : "AI"}
+        </button>
+        <button title={m.editLock ? "편집하려면 잠금을 풀어 주세요" : "편집 잠금"}
+          aria-label="편집 잠금" aria-pressed={!!m.editLock}
+          onClick={() => { edit(undefined); api.layout([{ id: m.id, editLock: !m.editLock }]); }}>
+          {m.editLock ? <Lock size={14} /> : <LockOpen size={14} />}
+        </button>
+        <button disabled={m.editLock} aria-label="접기" title="접기" onClick={() => api.drag(m.id, "fold")}>
           <Minus size={14} />
         </button>
-        <button aria-label="판으로" onClick={() => api.drag(m.id, "dock")}>
+        <button disabled={m.editLock} aria-label="판으로" onClick={() => api.drag(m.id, "dock")}>
           <X size={14} />
         </button>
       </div>
@@ -119,10 +134,10 @@ function Note() {
         <div
           className={"memo-body" + (editing ? " edit" : "")}
           onDoubleClick={() => {
-            if (m.kind === "text" && !editing) edit(performance.now());
+            if (!m.editLock && m.kind === "text" && !editing) edit(performance.now());
           }}
         >
-          {editing ? (
+          {editing && !m.editLock ? (
             <Entry memo={m} start={editing} changed={set} />
           ) : m.kind === "link" && m.url ? (
             <Link href={m.url}>{m.url}</Link>
@@ -131,6 +146,7 @@ function Note() {
             blocks={m.blocks}
             images={images}
             check={(id) => {
+              if (m.editLock) return;
               const b = toggle(m.blocks, id);
               api.save(m, b, markdown(b, m.md)).then(set);
             }}

@@ -14,6 +14,7 @@ pub struct Sent {
     pub id: String,
     pub text: String,
     pub checked: bool,
+    pub reference: bool,
 }
 
 fn has_checked(bs: &V) -> bool {
@@ -29,7 +30,7 @@ fn has_checked(bs: &V) -> bool {
 fn clean(md: &str) -> String {
     let text: String = md
         .lines()
-        .filter(|l| !l.trim_start().starts_with("!["))
+        .filter(|l| !l.contains("!["))
         .collect::<Vec<_>>()
         .join("\n");
     let text = text.trim();
@@ -48,12 +49,12 @@ pub fn name(text: &str) -> String {
 }
 
 /// Which of yesterday's memos are sent. `memos` are full memos (layout + `md` + `blocks`).
-/// Pinned, torn-out (treated as pinned, Q10), image and locked memos are never sent.
+/// Pinned and torn-out memos are reference-only merge destinations.
 pub fn outgoing(memos: &[V]) -> Vec<Sent> {
     let mut total = 0;
     let mut out = vec![];
     for m in memos {
-        if m["pinned"] == true || m["torn"].is_object() || m["locked"] == true || m["kind"] == "image" {
+        if m["editLock"] == true || m["locked"] == true || m["kind"] == "image" {
             continue;
         }
         let Some(id) = m["id"].as_str() else { continue };
@@ -65,7 +66,7 @@ pub fn outgoing(memos: &[V]) -> Vec<Sent> {
         if total > MAX_TOTAL_CHARS {
             break;
         }
-        out.push(Sent { id: id.into(), text, checked: has_checked(&m["blocks"]) });
+        out.push(Sent { reference: m["pinned"] == true || m["torn"].is_object(), id: id.into(), text, checked: has_checked(&m["blocks"]) });
     }
     out
 }
@@ -89,6 +90,7 @@ pub fn tidy_prompt(sent: &[Sent]) -> String {
 가능한 action은 네 가지뿐이다.\n\
 - pin: 날마다 다시 볼 정보(전화번호, 계정 이름, 자주 쓰는 링크 등)가 담긴 메모 하나를 고정 메모로 옮긴다.\n\
 - remove_checked: 체크된 할 일이 있는 메모 하나에서 체크된 줄을 지운다. checked=yes인 메모만 고른다.\n\
+- reference=yes는 merge의 첫 번째 id(기존 메모에 더하기)로만 쓴다. 다른 동작에서는 쓰지 않는다.\n\
 - merge: 같은 주제(같은 회의, 같은 일)의 메모 2~5개를 하나로 합친다. title에 합친 메모의 제목을 쓴다.\n\
 - to_timetable: 오늘 할 일정(시각이 적힌 회의나 약속)이 있는 메모 하나를 오늘 시간표에 넣는다. start와 end는 HH:MM, title은 짧게.\n\
 쓰지 않는 칸은 null로 둔다. reason은 사용자에게 보일 한국어 한 문장(40자 이내)이다. \
@@ -96,9 +98,10 @@ pub fn tidy_prompt(sent: &[Sent]) -> String {
     );
     for s in sent {
         p.push_str(&format!(
-            "<memo id=\"{}\" checked=\"{}\">\n{}\n</memo>\n",
+            "<memo id=\"{}\" checked=\"{}\" reference=\"{}\">\n{}\n</memo>\n",
             s.id,
             if s.checked { "yes" } else { "no" },
+            if s.reference { "yes" } else { "no" },
             s.text
         ));
     }
@@ -155,6 +158,7 @@ pub fn validate_tidy(answer: &V, sent: &[Sent]) -> Vec<V> {
         if ids.is_empty()
             || unique.len() != ids.len()
             || ids.iter().any(|i| !known.contains_key(i) || used.contains(*i))
+            || ids.iter().enumerate().any(|(n,id)| known[id].reference && !(action == "merge" && n == 0))
         {
             continue;
         }
@@ -332,22 +336,31 @@ mod tests {
         m
     }
     #[test]
-    fn FR56_outgoing_excludes_pinned_image_locked_torn() {
+    fn FR56_outgoing_reference_only() {
         let memos = [
             memo("a", json!({})),
             memo("b", json!({"pinned":true})),
             memo("c", json!({"kind":"image"})),
             memo("d", json!({"locked":true})),
             memo("e", json!({"torn":{"x":0}})),
+            memo("h", json!({"editLock":true})),
             memo("f", json!({"md":"  \n"})),
             memo("g", json!({"md":"사진\n![이미지](../images/g-1.png)","blocks":[{"type":"checkListItem","props":{"checked":true}}]})),
         ];
         let sent = outgoing(&memos);
-        assert_eq!(sent.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "g"]);
-        assert_eq!(sent[1].text, "사진");
-        assert!(sent[1].checked && !sent[0].checked);
+        assert_eq!(sent.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "b", "e", "g"]);
+        assert_eq!(sent[3].text, "사진");
+        assert!(sent[3].checked && !sent[0].checked);
         let p = tidy_prompt(&sent);
-        assert!(p.contains("a 내용") && !p.contains("images") && !p.contains("b 내용"));
+        assert!(p.contains("a 내용") && !p.contains("images") && p.contains("b 내용"));
+        assert_eq!(p.matches("reference=\"yes\"").count(), 2);
+        let items = validate_tidy(&json!({"suggestions":[
+            {"action":"pin","ids":["e"]},
+            {"action":"merge","ids":["a","b"]},
+            {"action":"merge","ids":["b","a"]}
+        ]}), &sent);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["ids"], json!(["b","a"]));
     }
     #[test]
     fn FR56_outgoing_limits_size() {
@@ -360,10 +373,10 @@ mod tests {
     #[test]
     fn FR53_validate_keeps_only_four_actions_on_sent_ids() {
         let sent = vec![
-            Sent { id: "a".into(), text: "".into(), checked: false },
-            Sent { id: "b".into(), text: "".into(), checked: true },
-            Sent { id: "c".into(), text: "".into(), checked: false },
-            Sent { id: "d".into(), text: "".into(), checked: false },
+            Sent { reference: false, id: "a".into(), text: "".into(), checked: false },
+            Sent { reference: false, id: "b".into(), text: "".into(), checked: true },
+            Sent { reference: false, id: "c".into(), text: "".into(), checked: false },
+            Sent { reference: false, id: "d".into(), text: "".into(), checked: false },
         ];
         let answer = json!({"suggestions":[
             {"action":"pin","ids":["a"],"reason":"전화번호예요","title":null,"start":null,"end":null},

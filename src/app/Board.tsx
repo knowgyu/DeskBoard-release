@@ -8,6 +8,7 @@ import icon from "../icon.svg";
 import { Archive } from "./Archive";
 import { AiPrefs, Band, SplitPanel, useAi } from "./Assist";
 import { copyImage, imageOf, textOfMemos } from "./clip";
+import { align, type Mode } from "../board/align";
 import { Frames } from "./Groups";
 import { Shortcuts } from "./Shortcuts";
 import { undoStack, reversible, type Step } from "./undo";
@@ -182,6 +183,11 @@ export function Board() {
     patch([{ id: m.id, asked: [...(m.asked ?? []), hh(t)] }]);
     suggest({ id: m.id, at });
   }
+  function reveal(d: Day, m: Memo) {
+    if (!m.group || !d.groups?.some(g => g.id === m.group && g.collapsed)) return;
+    d.groups = d.groups.map(g => g.id === m.group ? { ...g, collapsed: false } : g);
+    if (d.day === d.today) void api.groups(d.groups);
+  }
   function focus(id: string, alarm = false) {
     set((d) => {
       if (!d) return d;
@@ -251,6 +257,7 @@ export function Board() {
     const d = await load(date);
     const m = d.memos.find((m) => m.id === id);
     if (m) {
+      reveal(d, m);
       d.view = centered(m);
       select([m.id]);
     }
@@ -335,7 +342,7 @@ export function Board() {
         !m ||
         m.kind !== "text" ||
         m.md.replace(/^\s*[-*+] \[[ xX]?\]\s*$/gm, "").trim() ||
-        m.pinned ||
+        m.editLock || m.pinned ||
         m.torn ||
         m.alarm ||
         latest.current?.day !== latest.current?.today
@@ -358,6 +365,17 @@ export function Board() {
   /** 잠깐 뜨는 한 줄 안내(복사했어요 등). */
   const [said, setSaid] = useState("");
   const sayTimer = useRef<number>();
+  function lockedNotice() {
+    say("편집 잠금을 먼저 풀어 주세요");
+  }
+  function writable(ids: string[]) {
+    if (!ids.length) return [];
+    const protectedIds = new Set(latest.current?.memos.filter(m => m.editLock).map(m => m.id));
+    return ids.filter(id => !protectedIds.has(id));
+  }
+  function guard(ids: string[]) {
+    if (writable(ids).length !== ids.length) throw new Error("편집 잠금을 먼저 풀어 주세요");
+  }
   function say(t: string) {
     setSaid(t);
     clearTimeout(sayTimer.current);
@@ -416,13 +434,13 @@ export function Board() {
   function changed(m: Memo) {
     markTouched();
     propose(m);
-    const { blocks, md, md_changed, edited, kind, url, file } = m;
+    const { blocks, md, md_changed, edited, kind, url, file, locked, lockedBy } = m;
     set(
       (d) =>
         d && {
           ...d,
           memos: d.memos.map((o) =>
-            o.id === m.id ? { ...o, blocks, md, md_changed, edited, kind, url, file } : o,
+            o.id === m.id ? { ...o, blocks, md, md_changed, edited, kind, url, file, locked, lockedBy } : o,
           ),
         },
     );
@@ -462,6 +480,7 @@ export function Board() {
   }
   /** 고른 메모를 새 묶음으로 묶는다. 다른 묶음에서 빠져 비게 된 묶음은 없앤다. */
   async function group(ids: string[]) {
+    ids = writable(ids);
     if (past || ids.length < 2) return;
     const before = day!.groups ?? [];
     const old = day!.memos.filter((m) => ids.includes(m.id)).map((m) => ({ id: m.id, group: m.group ?? null }));
@@ -472,6 +491,7 @@ export function Board() {
       { id, title: "묶음", color: "blue" as const },
     ];
     const doIt = async () => {
+      guard(ids);
       await saveGroups(after);
       await patch(ids.map((i) => ({ id: i, group: id })));
     };
@@ -488,6 +508,7 @@ export function Board() {
   async function ungroup(gid: string) {
     const before = day!.groups ?? [];
     const members = day!.memos.filter((m) => m.group === gid).map((m) => m.id);
+    if (writable(members).length !== members.length) return lockedNotice();
     const doIt = async () => {
       await patch(members.map((i) => ({ id: i, group: null })));
       await saveGroups(before.filter((g) => g.id !== gid));
@@ -495,6 +516,7 @@ export function Board() {
     await doIt();
     history.current.push(
       reversible(doIt, async () => {
+        guard(members);
         await saveGroups(before);
         await patch(members.map((i) => ({ id: i, group: gid })));
       }),
@@ -519,7 +541,10 @@ export function Board() {
     await saveGroups((day!.groups ?? []).map((g) => (g.id === gid ? { ...g, title } : g)));
   }
   async function remove(ids: string[]) {
+    ids = writable(ids);
+    if (!ids.length) return lockedNotice();
     const gone = async () => {
+      guard(ids);
       for (const id of ids) await api.remove(id);
       set(
         (d) =>
@@ -542,7 +567,7 @@ export function Board() {
       const at = { x: m.x + 24, y: m.y + 24 };
       const payload =
         m.kind === "file" ? m.file?.path : m.kind === "link" ? m.url : "";
-      let c = await api.create(at, m.kind, payload);
+      let c = await api.create(at, m.kind, payload, m.id);
       if (m.kind === "text") c = await api.save(c, m.blocks, m.md);
       const look = { id: c.id, color: m.color, w: m.w, h: m.h };
       await api.layout([look]);
@@ -559,6 +584,7 @@ export function Board() {
           set(await load());
         },
         async () => {
+          guard(ids2);
           for (const id of ids2) await api.remove(id);
           set(
             (d) =>
@@ -571,8 +597,20 @@ export function Board() {
       ),
     );
   }
+  async function arrange(mode: Mode) {
+    const ms = day!.memos.filter(m => selected.includes(m.id) && !m.editLock && !m.torn);
+    const heights = new Map(Array.from(document.querySelectorAll<HTMLElement>("article[data-id]"),
+      n => [n.dataset.id, n.offsetHeight]));
+    const next = align(ms.map(m => ({
+      id: m.id, x:m.x, y:m.y, w:m.w, h: heights.get(m.id) ?? m.h ?? 172,
+    })), mode);
+    if (!next.length) return;
+    const old = ms.map(({id,x,y,w,h}) => ({id,x,y,w,h}));
+    await patch(next);
+    history.current.push(reversible(() => patch(next), () => patch(old)));
+  }
   async function nudge(dx: number, dy: number) {
-    const ms = day!.memos.filter((m) => selected.includes(m.id) && !m.torn);
+    const ms = day!.memos.filter((m) => selected.includes(m.id) && !m.torn && !m.editLock);
     if (!ms.length) return;
     const key = ms.map((m) => m.id).join();
     const now = ms.map((m) => ({ id: m.id, x: m.x + dx, y: m.y + dy }));
@@ -680,13 +718,19 @@ export function Board() {
       if (e.ctrlKey && k === "z" && !e.shiftKey) {
         e.preventDefault();
         const step = history.current.pop();
-        step?.().then((back) => back && redo.current.push(back));
+        if (step) step().then((back) => back && redo.current.push(back)).catch((err) => {
+          Array.prototype.push.call(history.current, step);
+          say(String(err));
+        });
         return;
       }
       if (e.ctrlKey && (k === "y" || (k === "z" && e.shiftKey))) {
         e.preventDefault();
         const step = redo.current.pop();
-        step?.().then((back) => back && Array.prototype.push.call(history.current, back));
+        if (step) step().then((back) => back && Array.prototype.push.call(history.current, back)).catch((err) => {
+          redo.current.push(step);
+          say(String(err));
+        });
         return;
       }
       // Ctrl+C: 이미지 메모 하나면 이미지를, 아니면 고른 메모의 글을 클립보드로.
@@ -705,7 +749,7 @@ export function Board() {
       }
       if (e.ctrlKey && k === "a") {
         e.preventDefault();
-        select(day!.memos.filter((m) => !m.torn).map((m) => m.id));
+        select(day!.memos.filter((m) => !m.torn && !(m.group && folded.has(m.group))).map((m) => m.id));
         return;
       }
       if (e.ctrlKey && k === "g") {
@@ -725,6 +769,7 @@ export function Board() {
       }
       if ((e.key === "Enter" || e.key === "F2") && selected.length === 1) {
         e.preventDefault();
+        if (!writable(selected).length) return lockedNotice();
         edit({ id: selected[0], start: performance.now() });
         return;
       }
@@ -748,8 +793,9 @@ export function Board() {
         e.preventDefault();
         const color = colors[n - 1];
         const old = day!.memos
-          .filter((m) => selected.includes(m.id))
+          .filter((m) => selected.includes(m.id) && !m.editLock)
           .map((m) => ({ id: m.id, color: m.color }));
+        if (!old.length) return lockedNotice();
         const next = old.map((o) => ({ id: o.id, color }));
         patch(next).then(() =>
           history.current.push(
@@ -825,8 +871,9 @@ export function Board() {
   });
   const pending = useRef(new Set<string>());
   const edges = new Set<string>();
+  const folded = new Set(day?.groups?.filter(g => g.collapsed).map(g => g.id));
   const nearby = (day?.memos ?? []).filter((m) => {
-    if (m.torn && !past) return false;
+    if ((m.torn && !past) || (m.group && folded.has(m.group))) return false;
     const x = m.x * z + v.x,
       y = m.y * z + v.y,
       w = m.w * z,
@@ -869,16 +916,20 @@ export function Board() {
       .finally(() => ids.forEach((id) => pending.current.delete(id)));
   });
   if (!day) return null;
+  const selectionCount = writable(selected).length;
   const visible = nearby.filter((m) => m.blocks);
   /** 누른 메모를 맨 앞으로(back이면 맨 뒤로). 내용을 고친 게 아니라 하루 넘기기 되돌리기 버튼은 그대로 둔다. */
   function order(ids: string[], back = false) {
-    if (past || !ids.length) return;
+    if (past || !ids.length || ids.some(id => day!.memos.find(m => m.id === id)?.editLock)) return;
     const rest = day!.memos.filter((m) => !ids.includes(m.id)).sort((a, b) => a.z - b.z);
     const mine = day!.memos.filter((m) => ids.includes(m.id)).sort((a, b) => a.z - b.z);
     const top = rest.reduce((n, m) => Math.max(n, m.z), 0);
     if (!back && mine.every((m) => m.z > top)) return;
     const seq = back ? [...mine, ...rest] : [...rest, ...mine];
-    const changes = seq
+    const changes = rest.some(m => m.editLock)
+      ? mine.map((m, i) => ({ id: m.id, z: back
+          ? rest.reduce((v, o) => Math.min(v, o.z), 0) - mine.length + i : top + 1 + i }))
+      : seq
       .map((m, i) => ({ id: m.id, z: i + 1 }))
       .filter((c) => day!.memos.find((m) => m.id === c.id)!.z !== c.z);
     api.layout(changes).catch(() => {});
@@ -908,7 +959,7 @@ export function Board() {
         ? null
         : (target.closest(".group-frame") as HTMLElement | null);
     const crew = frame
-      ? visible.filter((a) => a.group === frame.dataset.group)
+      ? day!.memos.filter((a) => !a.torn && a.group === frame.dataset.group)
       : [];
     const m = frame
       ? [...crew].sort((a, b) => a.y - b.y || a.x - b.x)[0]
@@ -960,6 +1011,11 @@ export function Board() {
       );
       return;
     }
+    if (frame && day!.memos.some(a => a.group === frame.dataset.group && a.editLock)) return lockedNotice();
+    if (m?.editLock) {
+      select(e.shiftKey ? selected.includes(m.id) ? selected.filter(id => id !== m.id) : [...selected, m.id] : [m.id]);
+      return lockedNotice();
+    }
     const edge = (target.closest(".grip") as HTMLElement | null)?.dataset.edge ?? "";
     const size = !!edge;
     const ids = frame
@@ -967,7 +1023,7 @@ export function Board() {
       : m
         ? // 고른 메모가 여럿이면 옮기기도, 가장자리로 크기 바꾸기도 모두 같이 한다.
           selected.includes(m.id)
-          ? selected
+          ? writable(selected)
           : [m.id]
         : [];
     // Shift+누르기: 끌지 않고 떼면 선택에 넣고 빼기, 끌면 가로·세로 한 방향으로만 옮긴다.
@@ -1004,7 +1060,7 @@ export function Board() {
         dy = (p.clientY - y) / z;
       if (!moved && Math.hypot(dx, dy) * z < 4) return;
       moved = true;
-      if (m && !size) dropTime(p.clientX, p.clientY);
+      if (m && !frame && !size) dropTime(p.clientX, p.clientY);
       if (!m) {
         next = { ...v, x: v.x + dx * z, y: v.y + dy * z };
         view(next, false);
@@ -1140,7 +1196,7 @@ export function Board() {
         view(next);
         return;
       }
-      if (!size && dropTime(p.clientX, p.clientY, m)) {
+      if (!frame && !size && dropTime(p.clientX, p.clientY, m)) {
         if (preview) api.drag(m.id, "cancel");
         stop();
         return;
@@ -1209,6 +1265,9 @@ export function Board() {
                 else {
                   const m = day.memos.find((m) => m.id === h.id);
                   if (m) {
+                    const next = { ...day };
+                    reveal(next, m);
+                    set(next);
                     view(centered(m));
                     select([m.id]);
                   }
@@ -1258,7 +1317,7 @@ export function Board() {
           glow={glow}
         />
       )}
-      {offer && !past && (
+      {offer && !past && !day.memos.find(m => m.id === offer.id)?.editLock && (
         <div className="offer ui-label">
           <button
             onClick={() => {
@@ -1338,6 +1397,7 @@ export function Board() {
           // 묶음 틀 안 빈 곳을 두 번 누르면 그 묶음에 새 메모가 생긴다.
           else if (t.classList.contains("group-frame")) {
             const gid = t.dataset.group!;
+            if (folded.has(gid)) return;
             create(point(e.clientX, e.clientY)).then((m) => patch([{ id: m.id, group: gid }]));
           }
         }}
@@ -1356,7 +1416,15 @@ export function Board() {
         >
           <Frames
             groups={day.groups ?? []}
-            memos={visible}
+            memos={day.memos}
+            drawn={visible}
+            fold={(gid) => {
+              const groups = day.groups!.map(g => g.id === gid ? { ...g, collapsed: !g.collapsed } : g);
+              select([]);
+              edit(undefined);
+              if (past) set({ ...day, groups });
+              else void saveGroups(groups);
+            }}
             past={!!past}
             rename={renameGroup}
             ungroup={ungroup}
@@ -1371,7 +1439,16 @@ export function Board() {
                 selected.includes(m.id) ||
                 hits.some((h) => h.id === m.id && h.day === day.day)
               }
-              patch={(c) => patch([{ id: m.id, ...c }])}
+              arrange={arrange}
+              selectionCount={selected.includes(m.id) ? selectionCount : 0}
+              blocked={lockedNotice}
+              patch={(c) => {
+                if (c.editLock) {
+                  edit(undefined);
+                  suggest(undefined);
+                }
+                patch([{ id: m.id, ...c }]).catch(err => say(String(err)));
+              }}
               back={() => order([m.id], true)}
               remove={() => remove([m.id])}
               start={editing?.id === m.id ? editing.start : undefined}
@@ -1383,7 +1460,6 @@ export function Board() {
                   : undefined
               }
               leave={!past && m.group ? () => leave(m.id) : undefined}
-              ai={ai.ready}
               split={
                 ai.ready && m.pasted && m.md.length > 500
                   ? () => splitFor(m.id)

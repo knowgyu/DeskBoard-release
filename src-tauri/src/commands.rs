@@ -15,8 +15,8 @@ pub fn load_day(db: Db, day: Option<String>, window: Win) -> Result<V> {
     s.load(day)
 }
 #[tauri::command]
-pub fn create_memo(db: Db, at: V, kind: String, payload: V) -> Result<V> {
-    db.lock().map_err(|_| ERR)?.create(at, &kind, payload)
+pub fn create_memo(db: Db, at: V, kind: String, payload: V, source: Option<String>) -> Result<V> {
+    db.lock().map_err(|_| ERR)?.create_from(at, &kind, payload, source.as_deref())
 }
 #[tauri::command]
 pub fn save_memo(
@@ -35,8 +35,26 @@ pub fn save_memo(
     Ok(m)
 }
 #[tauri::command]
-pub fn update_layout(db: Db, changes: Vec<V>) -> Result<()> {
-    db.lock().map_err(|_| ERR)?.patch(changes)?;
+pub fn release_sensitive(db: Db, window: Win, id: String) -> Result<V> {
+    let m = db.lock().map_err(|_| ERR)?.release_sensitive(&id)?;
+    let _ = window.emit("memo_changed", &m);
+    Ok(m)
+}
+#[tauri::command]
+pub fn update_layout(db: Db, window: Win, changes: Vec<V>) -> Result<()> {
+    use tauri::Manager;
+    let ids: Vec<_> = changes.iter().filter(|c| c.get("editLock").is_some() || c.get("locked").is_some())
+        .filter_map(|c| c["id"].as_str().map(str::to_owned)).collect();
+    let mut s = db.lock().map_err(|_| ERR)?;
+    s.patch(changes)?;
+    let updates = ids.iter().map(|id| s.memo(s.item(id)?)).collect::<Result<Vec<_>>>()?;
+    drop(s);
+    for m in updates {
+        if let Some(win) = window.get_webview_window(&format!("tearout-{}", m["id"].as_str().unwrap_or(""))) {
+            let _ = win.set_resizable(m["editLock"] != true);
+        }
+        let _ = window.emit("memo_changed", &m);
+    }
     crate::host::clock::wake(false);
     Ok(())
 }

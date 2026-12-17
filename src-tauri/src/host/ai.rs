@@ -26,9 +26,9 @@ fn file(root: &Path) -> PathBuf {
     root.join("ai.json")
 }
 pub fn config(root: &Path) -> V {
-    let mut v = json!({"kind":"off","url":"","model":"","ok":false,"log":false});
+    let mut v = json!({"kind":"off","url":"","model":"","ok":false});
     if let Ok(saved) = read(file(root)) {
-        for k in ["kind", "url", "model", "ok", "log"] {
+        for k in ["kind", "url", "model", "ok"] {
             if !saved[k].is_null() {
                 v[k] = saved[k].clone()
             }
@@ -96,6 +96,10 @@ fn internal(host: &str) -> bool {
 
 // ---------- Windows Credential Manager (FR-58) ----------
 
+fn isolated() -> bool {
+    cfg!(test) || std::env::args_os().any(|arg| arg == "--data-dir")
+}
+
 mod cred {
     use windows_sys::Win32::Security::Credentials::*;
     fn wide(s: &str) -> Vec<u16> {
@@ -124,6 +128,7 @@ mod cred {
         ok
     }
     pub fn get(target: &str) -> Option<String> {
+        if super::isolated() { return None; }
         let name = wide(target);
         let mut p: *mut CREDENTIALW = std::ptr::null_mut();
         if unsafe { CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) } == 0 {
@@ -167,6 +172,8 @@ impl Fail {
             _ => "서버",
         };
         match self {
+            // Claude 데스크톱 앱의 로그인은 Claude Code(CLI)와 공유되지 않는다. Codex는 앱과 CLI가 같이 쓴다.
+            Fail::Auth if kind == "claude" => "Claude Code에 한 번 따로 로그인해야 해요(데스크톱 앱 로그인과 별개예요)".into(),
             Fail::Http(401) | Fail::Auth => format!("{app}에 로그인이 필요하거나 키가 맞지 않아요"),
             Fail::Http(403) | Fail::Denied => format!("{app}가 요청을 거절했어요. 회사 정책을 확인해 주세요"),
             Fail::Http(404) | Fail::Model => "모델 이름을 확인해 주세요".into(),
@@ -563,8 +570,9 @@ fn reason(out: &str, err: &str) -> String {
 fn ask(root: &Path, cfg: &V, schema: &V, prompt: &str) -> std::result::Result<V, String> {
     let kind = cfg["kind"].as_str().unwrap_or("off");
     let work = root.join(".deskboard/ai");
-    if cfg["log"] == true {
-        let _ = super::store::atomic(&work.join("last-sent.txt"), prompt.as_bytes());
+    if isolated() && (kind != "api" || !cfg["url"].as_str().and_then(|u| u.strip_prefix("http://127.0.0.1:"))
+        .and_then(|rest| rest.strip_suffix("/v1")).is_some_and(|port| port.parse::<u16>().is_ok())) {
+        return Err("시험에서는 로컬 가짜 서버만 사용해요".into());
     }
     let started = Instant::now();
     let r = match kind {
@@ -614,6 +622,7 @@ pub async fn ai_settings(app: AppHandle, value: Option<V>, key: Option<String>) 
             }
             let old = config(&root);
             let same = old["kind"] == kind && old["url"] == url.as_str() && old["model"] == model.as_str();
+            if isolated() && key.is_some() { return Err(ERR.into()); }
             match key.as_deref() {
                 Some("") => cred::delete(CRED),
                 Some(k) if k.len() <= 4096 => {
@@ -625,13 +634,34 @@ pub async fn ai_settings(app: AppHandle, value: Option<V>, key: Option<String>) 
                 None => {}
             }
             let ok = same && key.is_none() && old["ok"] == true;
-            write(&file(&root), &json!({"kind":kind,"url":url,"model":model,"ok":ok,"log":v["log"] == true}))?;
+            write(&file(&root), &json!({"kind":kind,"url":url,"model":model,"ok":ok}))?;
             let _ = app.emit("ai_changed", ());
         }
         Ok(view(&root))
     })
     .await
     .map_err(|_| ERR.to_string())?
+}
+
+/// Opens the official CLI's own sign-in in a new console window (the user signs in there).
+/// We never see or keep the credentials.
+#[tauri::command]
+pub async fn ai_login(app: AppHandle) -> Result<()> {
+    if isolated() { return Err(ERR.into()); }
+    use std::os::windows::process::CommandExt;
+    let kind = config(&root(&app)?)["kind"].as_str().unwrap_or("").to_string();
+    let args: &[&str] = match kind.as_str() {
+        "claude" => &["auth", "login"],
+        "codex" => &["login"],
+        _ => return Err(ERR.into()),
+    };
+    let exe = exe(&kind).ok_or_else(|| Fail::Missing.say(&kind))?;
+    let mut cmd = Command::new(exe);
+    cmd.args(args).creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
+    for k in ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        cmd.env_remove(k);
+    }
+    cmd.spawn().map(|_| ()).map_err(|_| Fail::Missing.say(&kind))
 }
 
 /// "연결 확인": one short call with fake memos. Only a pass turns suggestions on.
@@ -641,8 +671,8 @@ pub async fn ai_test(app: AppHandle) -> Result<V> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut cfg = config(&root);
         let sent = vec![
-            suggest::Sent { id: "m_test1".into(), text: "자주 거는 번호\n총무팀 4120".into(), checked: false },
-            suggest::Sent { id: "m_test2".into(), text: "오늘 할 일\n* [x] 견적서 보내기\n* [ ] 단가표 확인".into(), checked: true },
+            suggest::Sent { reference: false, id: "m_test1".into(), text: "자주 거는 번호\n총무팀 4120".into(), checked: false },
+            suggest::Sent { reference: false, id: "m_test2".into(), text: "오늘 할 일\n* [x] 견적서 보내기\n* [ ] 단가표 확인".into(), checked: true },
         ];
         let started = Instant::now();
         LAST_FAIL.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -707,9 +737,16 @@ pub fn kick(app: &AppHandle, s: &Store) {
 
 fn generate(app: &AppHandle, today: &str, prev: &str, cfg: &V) -> Result<()> {
     let (root, sent) = {
-        let s = db(app).lock().map_err(|_| ERR)?;
+        let mut s = db(app).lock().map_err(|_| ERR)?;
         let b = read(s.dir(prev).join("board.json"))?;
-        let memos: Vec<V> = b["memos"].as_array().ok_or(ERR)?.iter().filter_map(|m| s.memo(m).ok()).collect();
+        let memos: Vec<V> = b["memos"].as_array().ok_or(ERR)?.iter().filter_map(|m| {
+            let before = s.item(m["id"].as_str()?).ok().map(|v| v["locked"] == true);
+            let doc = s.for_ai(m).ok()?;
+            if before == Some(false) && doc["locked"] == true {
+                let _ = app.emit("memo_changed", &doc);
+            }
+            Some(doc)
+        }).collect();
         (s.root.clone(), suggest::outgoing(&memos))
     };
     let items = if sent.is_empty() {
@@ -746,6 +783,7 @@ pub fn ai_suggestions(app: AppHandle) -> Result<V> {
     Ok(v)
 }
 
+#[derive(Clone)]
 struct Snapshot {
     board: V,
     docs: Vec<(String, V, String)>,
@@ -782,6 +820,21 @@ fn ensure(s: &mut Store, from: &str, id: &str) -> Result<()> {
 fn apply_tidy(s: &mut Store, item: &V, from: &str) -> Result<Snapshot> {
     let ids: Vec<String> = item["ids"].as_array().ok_or(ERR)?.iter().filter_map(|v| v.as_str().map(Into::into)).collect();
     let mut snap = Snapshot { board: s.board.clone(), docs: vec![], slots: None, trashed: vec![], created: vec![], pasted: None };
+    // 먼저 전부 검사한다. 잠긴 대상을 만나기 전에 일부만 가져오지 않는다.
+    for (n,id) in ids.iter().enumerate() {
+        let source = if let Ok(m) = s.item(id) {
+            m.clone()
+        } else {
+            let b = read(s.dir(from).join("board.json"))?;
+            b["memos"].as_array().ok_or(ERR)?.iter().find(|m| m["id"] == *id).ok_or(ERR)?.clone()
+        };
+        let m = s.for_ai(&source)?;
+        super::store::editable(&m)?;
+        if m["locked"] == true || m["kind"] == "image" ||
+            ((m["pinned"] == true || m["torn"].is_object()) && !(item["action"] == "merge" && n == 0)) {
+            return Err("이 메모에는 제안을 반영할 수 없어요".into());
+        }
+    }
     for id in &ids {
         ensure(s, from, id)?;
     }
@@ -822,12 +875,31 @@ fn apply_tidy(s: &mut Store, item: &V, from: &str) -> Result<Snapshot> {
     Ok(snap)
 }
 
-fn undo(s: &mut Store, snap: Snapshot) -> Result<()> {
+fn undo(s: &mut Store, mut snap: Snapshot) -> Result<()> {
+    for id in snap.created.iter().chain(snap.pasted.iter()).chain(snap.docs.iter().map(|d| &d.0)) {
+        super::store::editable(s.item(id)?)?;
+    }
+    if let Some(previous) = snap.board["memos"].as_array() {
+        for m in s.items().iter().filter(|m| m["editLock"] == true) {
+            if !previous.contains(m) { return Err(super::store::EDIT_LOCK.into()); }
+        }
+    }
     for id in &snap.created {
         let _ = s.trash(id, false);
         let _ = std::fs::remove_file(s.root.join("trash").join(format!("{id}.json")));
     }
     if snap.created.is_empty() {
+        for old in snap.board["memos"].as_array_mut().ok_or(ERR)? {
+            if let Ok(now) = s.item(old["id"].as_str().ok_or(ERR)?) {
+                for key in ["locked", "lockedBy", "sensitiveOk", "editLock"] {
+                    if let Some(value) = now.get(key) {
+                        old[key] = value.clone();
+                    } else {
+                        old.as_object_mut().ok_or(ERR)?.remove(key);
+                    }
+                }
+            }
+        }
         s.board = snap.board;
         s.commit()?;
     }
@@ -872,8 +944,10 @@ pub fn ai_tidy(app: AppHandle, op: String, index: Option<usize>) -> Result<V> {
         }
         ("reject", Some("open")) => "rejected",
         ("undo", Some("accepted")) => {
-            let snap = undo_store().lock().map_err(|_| ERR)?.remove(&key).ok_or("되돌릴 수 없어요")?;
+            let mut saved = undo_store().lock().map_err(|_| ERR)?;
+            let snap = saved.get(&key).cloned().ok_or("되돌릴 수 없어요")?;
             undo(&mut s, snap)?;
+            saved.remove(&key);
             "open"
         }
         ("undo", Some("rejected")) => "open",
@@ -886,31 +960,42 @@ pub fn ai_tidy(app: AppHandle, op: String, index: Option<usize>) -> Result<V> {
 
 // ---------- split (FR-54) ----------
 
-fn split_cache() -> &'static Mutex<HashMap<String, Vec<V>>> {
-    static C: OnceLock<Mutex<HashMap<String, Vec<V>>>> = OnceLock::new();
+type SplitCache = Mutex<HashMap<String, (String, Vec<V>)>>;
+fn split_cache() -> &'static SplitCache {
+    static C: OnceLock<SplitCache> = OnceLock::new();
     C.get_or_init(Default::default)
+}
+
+fn split_source(app: &AppHandle, s: &mut Store, id: &str) -> Result<V> {
+    let source = s.item(id)?.clone();
+    let m = s.for_ai(&source)?;
+    if source["locked"] != true && m["locked"] == true {
+        let _ = app.emit("memo_changed", &m);
+    }
+    super::store::editable(&m)?;
+    if m["locked"] == true || m["kind"] != "text" || m["pinned"] == true || m["torn"].is_object() {
+        return Err("이 메모는 AI에 보내지 않아요".into());
+    }
+    Ok(m)
 }
 
 #[tauri::command]
 pub async fn ai_split(app: AppHandle, id: String) -> Result<Vec<V>> {
-    let (root, md, cfg) = {
-        let s = db(&app).lock().map_err(|_| ERR)?;
-        let m = s.memo(s.item(&id)?)?;
-        if m["locked"] == true || m["kind"] != "text" {
-            return Err("이 메모는 AI에 보내지 않아요".into());
-        }
-        (s.root.clone(), m["md"].as_str().unwrap_or("").to_string(), config(&s.root))
-    };
-    if !ready(&cfg) || md.chars().count() <= suggest::SPLIT_MIN_CHARS {
-        return Err(ERR.into());
-    }
     tauri::async_runtime::spawn_blocking(move || {
+        let (root, md, cfg) = {
+            let mut s = db(&app).lock().map_err(|_| ERR)?;
+            let m = split_source(&app, &mut s, &id)?;
+            (s.root.clone(), m["md"].as_str().ok_or(ERR)?.to_owned(), config(&s.root))
+        };
+        if !ready(&cfg) || md.chars().count() <= suggest::SPLIT_MIN_CHARS {
+            return Err(ERR.into());
+        }
         let answer = ask(&root, &cfg, &suggest::split_schema(), &suggest::split_prompt(&md))?;
         let parts = suggest::validate_split(&answer, || ulid::Ulid::new().to_string());
         if parts.is_empty() {
             return Err("나눌 만한 내용을 찾지 못했어요".to_string());
         }
-        split_cache().lock().map_err(|_| ERR)?.insert(id, parts.clone());
+        split_cache().lock().map_err(|_| ERR)?.insert(id, (super::store::hash(&md), parts.clone()));
         Ok(parts)
     })
     .await
@@ -922,13 +1007,20 @@ pub async fn ai_split(app: AppHandle, id: String) -> Result<Vec<V>> {
 #[tauri::command]
 pub fn ai_split_apply(app: AppHandle, id: String, op: String) -> Result<Vec<String>> {
     let mut s = db(&app).lock().map_err(|_| ERR)?;
+    super::store::editable(s.item(&id)?)?;
     let key = format!("split:{id}");
     if op == "undo" {
-        let snap = undo_store().lock().map_err(|_| ERR)?.remove(&key).ok_or("되돌릴 수 없어요")?;
+        let mut saved = undo_store().lock().map_err(|_| ERR)?;
+        let snap = saved.get(&key).cloned().ok_or("되돌릴 수 없어요")?;
         undo(&mut s, snap)?;
+        saved.remove(&key);
         return Ok(vec![]);
     }
-    let parts = split_cache().lock().map_err(|_| ERR)?.remove(&id).ok_or(ERR)?;
+    let current = split_source(&app, &mut s, &id)?;
+    let (hash, parts) = split_cache().lock().map_err(|_| ERR)?.remove(&id).ok_or(ERR)?;
+    if super::store::hash(current["md"].as_str().ok_or(ERR)?) != hash {
+        return Err("메모가 바뀌었어요. 다시 나눠 주세요".into());
+    }
     let m = s.item(&id)?.clone();
     let (x0, y0) = (m["x"].as_f64().ok_or(ERR)? + m["w"].as_f64().unwrap_or(240.) + 24., m["y"].as_f64().ok_or(ERR)?);
     let mut snap = Snapshot { board: V::Null, docs: vec![], slots: Some(slots_of(&s)), trashed: vec![], created: vec![], pasted: Some(id.clone()) };
@@ -1083,6 +1175,15 @@ mod tests {
         assert_eq!(slots_of(&s)["blocks"][0]["memo"], c.as_str());
         undo(&mut s, snap).unwrap();
         assert_eq!(slots_of(&s)["blocks"], json!([]));
+        s.patch(vec![json!({"id":b,"pinned":true})]).unwrap();
+        for bad in [json!({"action":"remove_checked","ids":[b]}), json!({"action":"merge","ids":[c,b]})] {
+            assert!(apply_tidy(&mut s,&bad,"2026-12-14").is_err());
+        }
+        let snap = apply_tidy(&mut s,&json!({"action":"merge","ids":[b,c]}),"2026-12-14").unwrap();
+        assert_eq!(s.item(&b).unwrap()["pinned"],true);
+        s.patch(vec![json!({"id":b,"locked":true})]).unwrap();
+        undo(&mut s,snap).unwrap();
+        assert_eq!(s.item(&b).unwrap()["lockedBy"],"user");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -1095,8 +1196,8 @@ mod tests {
 fn real_cli() {
     let work = std::env::temp_dir().join(ulid::Ulid::new().to_string());
     let sent = vec![
-        suggest::Sent { id: "m_test1".into(), text: "자주 거는 번호\n총무팀 4120".into(), checked: false },
-        suggest::Sent { id: "m_test2".into(), text: "오늘 할 일\n* [x] 견적서 보내기\n* [ ] 단가표 확인".into(), checked: true },
+        suggest::Sent { reference: false, id: "m_test1".into(), text: "자주 거는 번호\n총무팀 4120".into(), checked: false },
+        suggest::Sent { reference: false, id: "m_test2".into(), text: "오늘 할 일\n* [x] 견적서 보내기\n* [ ] 단가표 확인".into(), checked: true },
     ];
     for kind in ["codex", "claude"] {
         let t = Instant::now();

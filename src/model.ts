@@ -31,6 +31,8 @@ export type Layout = Point & {
   color: (typeof colors)[number];
   pinned: boolean;
   locked: boolean;
+  lockedBy?: "user" | "auto";
+  editLock?: boolean;
   carried: boolean;
   torn: null | (Point & { monitor: string; collapsed: boolean });
   asked?: string[];
@@ -40,7 +42,7 @@ export type Layout = Point & {
   group?: string | null;
 };
 /** 판 위의 묶음: 이름과 색. 어느 메모가 들어 있는지는 메모의 group 값이다. */
-export type Group = { id: string; title: string; color: (typeof colors)[number] };
+export type Group = { collapsed?: boolean; id: string; title: string; color: (typeof colors)[number] };
 export type Memo = Layout & {
   id: string;
   home: string;
