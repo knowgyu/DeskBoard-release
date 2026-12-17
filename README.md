@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.2.1)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.2.2)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
@@ -117,7 +117,7 @@ AI 없이도 모든 기능을 쓸 수 있습니다. 설정 → AI에서 하나�
 | Codex 앱 · Claude 앱 | PC에 설치되어 로그인된 데스크톱 앱의 명령줄을 그대로 씁니다. 따로 로그인하지 않습니다. |
 | Gemini CLI | 설치되어 로그인된 `gemini` 명령. |
 
-AI로 보내는 것은 **어제 판의 글 메모**뿐입니다. 고정 메모, 꺼낸 메모, 이미지, 메모 메뉴에서 "AI에 보내지 않기"를 건 메모는 보내지 않습니다. AI 말고는 네트워크를 쓰지 않습니다(링크 미리보기도 하지 않습니다).
+AI로 보내는 것은 **어제 판의 글 메모**뿐입니다. 고정 메모, 꺼낸 메모, 이미지, 고정핀 옆 "AI에 보내지 않기" 아이콘을 누른 메모는 보내지 않습니다. AI 말고는 네트워크를 쓰지 않습니다(링크 미리보기도 하지 않습니다).
 
 ## 직접 빌드하기
 

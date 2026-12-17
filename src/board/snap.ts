@@ -28,3 +28,37 @@ export function snap(rect: Rect, others: Rect[], zoom: number, alt: boolean) {
   }
   return out;
 }
+/** 크기 자석(FR-03): `edge`("e", "nw" 등)로 끄는 가장자리를 다른 메모의 가장자리에,
+ *  또는 메모 크기를 다른 메모와 같은 크기에 붙인다. 반대쪽 가장자리는 그대로 둔다. */
+export function snapResize(rect: Rect, edge: string, others: Rect[], zoom: number, alt: boolean) {
+  const guides: Guide[] = [];
+  const out = { ...rect, guides };
+  if (alt) return out;
+  for (const axis of ["x", "y"] as const) {
+    const size = axis === "x" ? "w" : "h";
+    const [lo, hi] = axis === "x" ? ["w", "e"] : ["n", "s"];
+    const end = edge.includes(hi);
+    if (!end && !edge.includes(lo)) continue;
+    // 움직이는 가장자리와 움직이지 않는 가장자리.
+    const fixed = end ? rect[axis] : rect[axis] + rect[size];
+    const moving = end ? rect[axis] + rect[size] : rect[axis];
+    let best = 8 / zoom,
+      at = moving;
+    function tryAt(target: number) {
+      const d = Math.abs(target - moving);
+      if (d >= best) return;
+      best = d;
+      at = target;
+    }
+    for (const o of others) {
+      tryAt(o[axis]);
+      tryAt(o[axis] + o[size]);
+      tryAt(end ? fixed + o[size] : fixed - o[size]);
+    }
+    if (at === moving) continue;
+    out[axis] = end ? fixed : at;
+    out[size] = Math.abs(at - fixed);
+    guides.push({ axis, at, gap: false });
+  }
+  return out;
+}

@@ -114,7 +114,7 @@ async function sync(memos: Memo[]) {
   }
 }
 
-import { snap, type Guide } from "../board/snap";
+import { snap, snapResize, type Guide } from "../board/snap";
 import { pasteKind } from "../board/paste";
 import { Home, Plus, Keyboard } from "lucide-react";
 import type { Layout } from "../model";
@@ -411,11 +411,20 @@ export function Board() {
     const at = point(x, y);
     view({ x: x - at.x * n, y: y - at.y * n, zoom: n });
   }
+  /** 글이 바뀌었을 때: 글만 바꿔 넣는다. 편집기는 편집을 시작할 때의 메모를 들고 있어서,
+   *  자리·크기까지 덮으면 편집 중에 늘린 폭이 저장 때마다 옛 폭으로 돌아갔다가 다시 늘어난다. */
   function changed(m: Memo) {
     markTouched();
     propose(m);
+    const { blocks, md, md_changed, edited, kind, url, file } = m;
     set(
-      (d) => d && { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) },
+      (d) =>
+        d && {
+          ...d,
+          memos: d.memos.map((o) =>
+            o.id === m.id ? { ...o, blocks, md, md_changed, edited, kind, url, file } : o,
+          ),
+        },
     );
   }
   async function create(at: Point, kind = "text", payload?: unknown, todo = false) {
@@ -956,7 +965,8 @@ export function Board() {
     const ids = frame
       ? crew.map((a) => a.id)
       : m
-        ? !size && selected.includes(m.id)
+        ? // 고른 메모가 여럿이면 옮기기도, 가장자리로 크기 바꾸기도 모두 같이 한다.
+          selected.includes(m.id)
           ? selected
           : [m.id]
         : [];
@@ -977,6 +987,8 @@ export function Board() {
       .filter((a) => !ids.includes(a.id))
       .map((a) => ({ x: a.x, y: a.y, w: a.w, h: height(a) }));
     const h = m ? height(m) : 0;
+    // 끄는 동안 DOM 높이가 바뀌므로 시작할 때 한 번만 잰다.
+    const heights = new Map(active.map((a) => [a.id, height(a)]));
     const offset = m
       ? { x: point(x, y).x - m.x, y: point(x, y).y - m.y }
       : { x: 0, y: 0 };
@@ -1035,7 +1047,22 @@ export function Board() {
       if (lock === "y") r.x = m.x;
       // 고정한 축의 가이드선은 지운다(세로로만 움직이면 가로 맞춤선만 남긴다).
       const guides = lock ? r.guides.filter((g) => g.axis === lock) : r.guides;
-      guide(size ? [] : guides);
+      // 크기: 끄는 메모를 다른 메모의 가장자리·크기에 붙이고, 붙은 만큼을 고른 메모 모두에 쓴다.
+      let sx = dx,
+        sy = dy,
+        lead: { w: number; h: number } | undefined;
+      if (size) {
+        const raw = { x: m.x, y: m.y, w: m.w, h };
+        if (edge.includes("e")) raw.w = m.w + dx;
+        if (edge.includes("w")) raw.x = m.x + dx, raw.w = m.w - dx;
+        if (edge.includes("s")) raw.h = h + dy;
+        if (edge.includes("n")) raw.y = m.y + dy, raw.h = h - dy;
+        const s = snapResize(raw, edge, others, z, p.altKey);
+        sx = edge.includes("w") ? m.w - s.w : s.w - m.w;
+        sy = edge.includes("n") ? h - s.h : s.h - h;
+        lead = s;
+        guide(s.guides);
+      } else guide(guides);
       changes = active.map((a) => {
         const node = rects.get(a.id);
         const width = (w: number) => Math.min(1600, Math.max(160, w));
@@ -1044,16 +1071,21 @@ export function Board() {
           delta.x = a.x + r.x - m.x;
           delta.y = a.y + r.y - m.y;
         }
-        if (edge.includes("e")) delta.w = width(m.w + dx);
+        // 크기는 끄는 만큼 메모마다 자기 크기에서 같이 늘이고 줄인다.
+        // 같이 고른 메모가 끄는 메모와 거의 같은 크기가 되면 똑같은 크기로 붙인다.
+        const ah = heights.get(a.id) ?? h;
+        const near = (v: number, to?: number) =>
+          to != null && a.id !== m.id && Math.abs(v - to) < 8 / z ? to : v;
+        if (edge.includes("e")) delta.w = width(near(a.w + sx, lead?.w));
         if (edge.includes("w")) {
-          delta.w = width(m.w - dx);
-          delta.x = m.x + m.w - delta.w;
+          delta.w = width(near(a.w - sx, lead?.w));
+          delta.x = a.x + a.w - delta.w;
         }
         const tall = (v: number) => Math.max(64, Math.min(2400, v));
-        if (edge.includes("s")) delta.h = tall(h + dy);
+        if (edge.includes("s")) delta.h = tall(near(ah + sy, lead?.h));
         if (edge.includes("n")) {
-          delta.h = tall(h - dy);
-          delta.y = m.y + h - delta.h;
+          delta.h = tall(near(ah - sy, lead?.h));
+          delta.y = a.y + ah - delta.h;
         }
         if (node) {
           node.classList.add("moving");
@@ -1351,6 +1383,7 @@ export function Board() {
                   : undefined
               }
               leave={!past && m.group ? () => leave(m.id) : undefined}
+              ai={ai.ready}
               split={
                 ai.ready && m.pasted && m.md.length > 500
                   ? () => splitFor(m.id)

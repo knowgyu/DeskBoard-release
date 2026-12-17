@@ -16,11 +16,14 @@ fn main() {
         assert!(!cfg!(debug_assertions), "--data-dir required");
         PathBuf::from(env::var_os("USERPROFILE").unwrap()).join("DeskBoard")
     };
-    tauri::Builder::default()
-        .plugin(tauri_plugin_drag::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            host::windows::show(app)
-        }))
+    let builder = tauri::Builder::default().plugin(tauri_plugin_drag::init());
+    // One app per user, but a run with its own data folder (tests, measurements) may sit beside it.
+    let builder = if custom {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _, _| host::windows::show(app)))
+    };
+    builder
         .invoke_handler(tauri::generate_handler![
             host::tray::tray_action,
             host::settings::preferences,

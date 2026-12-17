@@ -869,6 +869,16 @@ body:has(.idle) :is(header, .panel) {
   padding-top: var(--space-3);
   border-top: 1px solid var(--hairline);
 }
+.settings .ai-detail {
+  color: var(--ink-muted);
+}
+.settings .ai-detail code,
+.settings .ai-detail p {
+  display: block;
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .settings .confirm {
   display: grid;
   gap: var(--space-2);

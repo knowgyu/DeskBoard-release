@@ -384,10 +384,23 @@ fn codex_exe() -> Option<PathBuf> {
 fn version(s: &str) -> Vec<u64> {
     s.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
+/// Claude desktop keeps its Claude Code download under `Claude-Data` (claude.ai sign-in) or
+/// `Claude-3p` (company gateway). Store (MSIX) installs may keep them in the package's LocalCache.
+fn claude_roots() -> Vec<PathBuf> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
+        return vec![];
+    };
+    let mut bases = vec![local.clone()];
+    for p in std::fs::read_dir(local.join("Packages")).into_iter().flatten().flatten() {
+        if p.file_name().to_string_lossy().starts_with("Claude_") {
+            bases.push(p.path().join("LocalCache/Local"));
+        }
+    }
+    bases.iter().flat_map(|b| ["Claude-Data", "Claude-3p"].map(|d| b.join(d))).filter(|p| p.is_dir()).collect()
+}
 fn claude_exe() -> Option<PathBuf> {
-    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Claude-Data");
     let mut found: Vec<(Vec<u64>, PathBuf)> = vec![];
-    for acct in std::fs::read_dir(&base).ok()?.flatten() {
+    for acct in claude_roots().iter().flat_map(|b| std::fs::read_dir(b).into_iter().flatten().flatten()) {
         if !acct.file_name().to_string_lossy().starts_with("claude_") {
             continue;
         }
@@ -528,8 +541,22 @@ fn cli(kind: &str, model: &str, schema: &V, prompt: &str, work: &Path) -> std::r
     };
     match result {
         Some(v) if code == 0 => Ok(v),
-        _ => Err(classify(&format!("{out}\n{err}"))),
+        _ => {
+            *LAST_FAIL.lock().unwrap_or_else(|e| e.into_inner()) = reason(&out, &err);
+            Err(classify(&format!("{out}\n{err}")))
+        }
     }
+}
+/// Why the last CLI call failed, in the CLI's own words, for the "연결 확인" result only.
+static LAST_FAIL: Mutex<String> = Mutex::new(String::new());
+/// The CLI's last error message: a JSON `message`/`result` if there is one, else the last
+/// stderr line. Cut short; it is shown on screen and never logged.
+fn reason(out: &str, err: &str) -> String {
+    let json = out.lines().rev().filter_map(|l| serde_json::from_str::<V>(l).ok()).find_map(|v| {
+        [&v["error"]["message"], &v["message"], &v["result"]].into_iter().find_map(|m| m.as_str().map(str::to_owned))
+    });
+    let line = json.or_else(|| err.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)).unwrap_or_default();
+    line.chars().take(200).collect()
 }
 
 /// One AI call with the saved settings. `work` is a scratch folder for the CLI.
@@ -618,6 +645,7 @@ pub async fn ai_test(app: AppHandle) -> Result<V> {
             suggest::Sent { id: "m_test2".into(), text: "오늘 할 일\n* [x] 견적서 보내기\n* [ ] 단가표 확인".into(), checked: true },
         ];
         let started = Instant::now();
+        LAST_FAIL.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let r = ask(&root, &cfg, &suggest::tidy_schema(), &suggest::tidy_prompt(&sent));
         let pass = matches!(&r, Ok(v) if v["suggestions"].is_array());
         cfg["ok"] = json!(pass);
@@ -630,6 +658,13 @@ pub async fn ai_test(app: AppHandle) -> Result<V> {
             Ok(_) if !pass => json!("AI의 답을 읽을 수 없어요"),
             Ok(_) => V::Null,
         };
+        if !pass {
+            let kind = cfg["kind"].as_str().unwrap_or("");
+            v["detail"] = json!({
+                "exe": exe(kind).map(|p| p.display().to_string()),
+                "said": LAST_FAIL.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            });
+        }
         Ok(v)
     })
     .await

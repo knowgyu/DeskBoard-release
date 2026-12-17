@@ -33,6 +33,8 @@ export type AiConfig = {
   default_model?: string;
   ms?: number;
   error?: string | null;
+  /** 연결 확인이 실패했을 때: 실행한 프로그램과 그 프로그램이 남긴 마지막 오류 한 줄. */
+  detail?: { exe?: string | null; said?: string };
 };
 export type Tidy = {
   action: "pin" | "remove_checked" | "merge" | "to_timetable";

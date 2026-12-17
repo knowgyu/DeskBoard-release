@@ -306,6 +306,7 @@ export function AiPrefs() {
   const [key, setKey] = useState("");
   const [testing, test] = useState(false);
   const [result, setResult] = useState("");
+  const [detail, setDetail] = useState<AiConfig["detail"]>();
   useEffect(() => {
     api.ai().then((c) => {
       setCfg(c);
@@ -327,10 +328,12 @@ export function AiPrefs() {
   async function check() {
     test(true);
     setResult("");
+    setDetail(undefined);
     const c = await api.aiTest().catch((e) => ({ ...cfg!, error: String(e) }));
     test(false);
     setCfg(c);
     setDraft(c);
+    setDetail(c.error ? c.detail : undefined);
     setResult(
       c.error
         ? c.error
@@ -421,6 +424,14 @@ export function AiPrefs() {
         </>
       )}
       {result && <small role="status">{result}</small>}
+      {detail && (detail.exe || detail.said) && (
+        // 회사 PC처럼 여기서 확인할 수 없는 환경에서 원인을 알 수 있게, 실행한 파일과 그 답을 보인다.
+        <details className="ai-detail ui-small">
+          <summary>자세히</summary>
+          {detail.exe && <code>{detail.exe}</code>}
+          {detail.said && <p>{detail.said}</p>}
+        </details>
+      )}
     </>
   );
 }

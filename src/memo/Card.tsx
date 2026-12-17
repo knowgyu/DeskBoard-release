@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Pin, Bell, MoreHorizontal, Sparkles } from "lucide-react";
 import { colors, type Layout } from "../model";
-import { FileText, FileSpreadsheet, Lock } from "lucide-react";
+import { FileText, FileSpreadsheet } from "lucide-react";
 import type { Memo } from "../model";
 import { api } from "../ipc";
 import { Blocks, Link, markdown, toggle } from "./render";
@@ -36,7 +36,17 @@ export type CardProps = {
   /** 고른 메모가 둘 이상이면 묶기, 묶음에 들어 있으면 빼기. */
   join?: () => void;
   leave?: () => void;
+  /** AI 연결이 켜져 있으면 "AI에 보내지 않기" 단추를 고정핀 옆에 보인다. */
+  ai?: boolean;
 };
+/** AI 반짝이에 사선을 그은 아이콘: 이 메모는 AI에 보내지 않는다. */
+export function NoAi(props: { size?: number }) {
+  return (
+    <Sparkles {...props}>
+      <path d="m3 3 18 18" />
+    </Sparkles>
+  );
+}
 export function Card({
   m,
   changed,
@@ -51,6 +61,7 @@ export function Card({
   split,
   join,
   leave,
+  ai,
 }: CardProps) {
   const [images, setImages] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -165,7 +176,7 @@ export function Card({
         else edit?.();
       }}
     >
-      {m.pinned || m.carried || (!past && m.alarm && !m.alarm.fired) ? (
+      {m.pinned || m.carried || (ai && m.locked) || (!past && m.alarm && !m.alarm.fired) ? (
         <div className="memo-meta">
           {m.pinned ? (
             <>
@@ -174,6 +185,11 @@ export function Card({
             </>
           ) : (
             m.carried && since(m.home)
+          )}
+          {ai && m.locked && (
+            <span className="no-ai" title="AI에 보내지 않는 메모">
+              <NoAi size={12} />
+            </span>
           )}
           {!past && m.alarm && !m.alarm.fired && (
             <button
@@ -244,6 +260,16 @@ export function Card({
             <button aria-label="알림" onClick={() => showBell(!bell)}>
               <Bell />
             </button>
+            {ai && (
+              <button
+                aria-label="AI에 보내지 않기"
+                title={m.locked ? "AI에 보내지 않는 메모 · 누르면 다시 보내요" : "AI에 보내지 않기"}
+                aria-pressed={m.locked}
+                onClick={() => patch({ locked: !m.locked })}
+              >
+                <NoAi />
+              </button>
+            )}
             <button
               aria-label="고정"
               aria-pressed={m.pinned}
@@ -269,13 +295,6 @@ export function Card({
               />
             ))}
           </div>
-          <button
-            aria-pressed={m.locked}
-            onClick={() => patch({ locked: !m.locked })}
-          >
-            <Lock />
-            AI에 보내지 않기
-          </button>
           {join && (
             <button onClick={join}>
               고른 메모 묶기 <kbd>Ctrl+G</kbd>
