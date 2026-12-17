@@ -5,6 +5,7 @@ import { useEffect, useState, type MutableRefObject } from "react";
 import {
   CalendarClock,
   Combine,
+  Group as GroupIcon,
   ListChecks,
   Pin,
   Sparkles,
@@ -74,6 +75,10 @@ export function describe(t: Tidy) {
         " 합쳐요"
       );
     }
+    case "group": {
+      const name = t.title ?? "묶음";
+      return "메모 " + t.ids.length + "개를 " + quote(name) + " 묶음으로 모아요";
+    }
     case "to_timetable":
       return (
         "오늘 " +
@@ -90,6 +95,7 @@ const icons = {
   pin: Pin,
   remove_checked: ListChecks,
   merge: Combine,
+  group: GroupIcon,
   to_timetable: CalendarClock,
 };
 
@@ -99,12 +105,15 @@ export function Band({
   reload,
   history,
   glow,
+  pack,
 }: {
   data: Suggestions;
   setData: (s: Suggestions) => void;
   reload: () => Promise<void>;
   history: History;
   glow: (ids: string[]) => void;
+  /** 묶음 제안을 받으면 흩어진 메모를 한자리에 모은다(되돌리기는 받기와 함께). */
+  pack?: (ids: string[]) => Promise<void>;
 }) {
   const [open, show] = useState(false);
   const [busy, work] = useState(false);
@@ -128,6 +137,7 @@ export function Band({
     work(false);
     if (!done.length) return;
     await reload();
+    for (const { t, i } of list) if (t.action === "group" && done.includes(i)) await pack?.(t.ids);
     glow(list.flatMap((x) => (done.includes(x.i) ? [x.t.ids[0]] : [])));
     history.current.push(async () => {
       for (const i of [...done].reverse()) setData(await api.tidy("undo", i));

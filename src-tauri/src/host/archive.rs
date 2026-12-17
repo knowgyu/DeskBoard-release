@@ -175,6 +175,7 @@ impl Store {
         self.day = next.into();
         self.board = board;
         super::index::maintain(self, None);
+        let _ = self.scan_todos();
         Ok(())
     }
     fn undo_info(&self) -> Result<String> {

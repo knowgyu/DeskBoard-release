@@ -26,6 +26,21 @@ export type Prefs = {
   drag: "pan" | "select";
   /** FR-70: 메모 글로 알림·시간표·체크리스트 제안. */
   hints?: boolean;
+  /** FR-71·72: 아침에 오래 남은 할 일과 지난주 돌아보기. */
+  morning?: boolean;
+};
+/** FR-71·72 아침 확인(로컬). */
+export type Todo = { id: string; memo: string; text: string };
+export type Morning = {
+  today: string;
+  stale: (Todo & { days: number; editLock: boolean })[];
+  week: {
+    from: string;
+    to: string;
+    done: Todo[];
+    left: Todo[];
+    slots: { day: string; start: string; end: string; title: string; memo?: string }[];
+  } | null;
 };
 export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
 export type AiConfig = {
@@ -43,7 +58,7 @@ export type AiConfig = {
   detail?: { exe?: string | null; said?: string };
 };
 export type Tidy = {
-  action: "pin" | "remove_checked" | "merge" | "to_timetable";
+  action: "pin" | "remove_checked" | "merge" | "group" | "to_timetable";
   ids: string[];
   names?: string[];
   reason: string;
@@ -76,6 +91,10 @@ export const api = {
   tidy: (op: "apply" | "reject" | "undo" | "close", index?: number) =>
     invoke<Suggestions>("ai_tidy", { op, index }),
   split: (id: string) => invoke<Part[]>("ai_split", { id }),
+  morning: (op: "get" | "quiet" | "close" | "week" = "get", id?: string) =>
+    invoke<Morning>("morning", { op, id }),
+  /** FR-72: 지난주 돌아보기 요약(누를 때만). */
+  week: () => invoke<string>("ai_week"),
   /** FR-69: 지난 메모에서 답 한 줄과 출처. */
   ask: (question: string) => invoke<Answer>("ai_ask", { question }),
   splitApply: (id: string, op: "apply" | "undo") =>

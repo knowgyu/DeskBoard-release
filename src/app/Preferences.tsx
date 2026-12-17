@@ -76,6 +76,14 @@ export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
         />
       </label>
       <label className="row">
+        아침에 오래 남은 할 일과 지난주 돌아보기 보여 주기
+        <input
+          type="checkbox"
+          checked={p.morning !== false}
+          onChange={(e) => change({ morning: e.target.checked })}
+        />
+      </label>
+      <label className="row">
         테마
         <select
           value={p.theme}

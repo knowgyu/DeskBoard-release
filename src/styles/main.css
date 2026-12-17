@@ -891,6 +891,106 @@ body:has(.idle) :is(header, .panel) {
 .band-list button:disabled {
   opacity: 0.5;
 }
+/* FR-71·72: AI 정리 띠와 아침 확인 띠를 위아래로 쌓는다. */
+.band-stack {
+  position: fixed;
+  z-index: 40;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  max-width: calc(100vw - 32px);
+}
+.band-stack .band-wrap {
+  position: static;
+  transform: none;
+}
+.morning .ln.stale {
+  gap: 4px;
+}
+.morning .ln.stale p {
+  min-width: 0;
+}
+.morning .link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+.morning .link:hover {
+  text-decoration: underline;
+}
+.morning .ln.stale > button {
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+.morning .ln.stale > button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.morning .week {
+  border-top: 1px solid var(--hairline);
+  margin-top: var(--space-1);
+}
+.morning .week:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.morning .week .summary {
+  margin: 0 12px var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-hover);
+}
+.morning .week .summary svg {
+  vertical-align: -2px;
+}
+.morning .wk {
+  padding: 4px 12px;
+}
+.morning .wk b {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.morning .wk ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.morning .wk li {
+  margin: 2px 0;
+}
+.morning .wk li.more,
+.morning .muted {
+  color: var(--ink-muted);
+}
+.morning .muted {
+  margin: 4px 12px;
+}
+.morning .acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: 10px 12px 6px;
+}
+.morning .acts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.morning .acts button.ok {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 .corners .split {
   color: var(--accent-text);
 }

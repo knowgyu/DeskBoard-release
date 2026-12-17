@@ -12,5 +12,6 @@ pub mod windows;
 
 pub mod ai;
 pub mod alarm;
+pub mod morning;
 
 pub mod settings;

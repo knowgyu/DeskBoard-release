@@ -124,6 +124,7 @@ import { Schedule, dropTime, titleOf } from "./Schedule";
 import { Idle } from "./Idle";
 import { nextActions, type Offer } from "../memo/plan";
 import { Preferences } from "./Preferences";
+import { Morning, freeSlot } from "./Morning";
 import type { Prefs } from "../ipc";
 /** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
 function free() {
@@ -210,6 +211,101 @@ export function Board() {
         async () => changed(await api.save(latest.current!.memos.find((x) => x.id === m.id)!, before.blocks as Block[], before.md)),
       ),
     );
+  }
+  // ---------- FR-71·72 아침 확인 ----------
+  /** 묶음 제안을 받은 뒤 흩어진 메모를 바둑판으로 모은다. 되돌리기는 받기 되돌리기가 판 전체로 한다. */
+  async function pack(ids: string[]) {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const ms = (latest.current?.memos ?? []).filter((m) => ids.includes(m.id) && !m.editLock && !m.torn && !m.pinned);
+    const heights = new Map(Array.from(document.querySelectorAll<HTMLElement>("article[data-id]"), (n) => [n.dataset.id, n.offsetHeight]));
+    const next = align(ms.map((m) => ({ id: m.id, x: m.x, y: m.y, w: m.w, h: heights.get(m.id) ?? m.h ?? 172 })), "grid");
+    if (next.length) await patch(next);
+  }
+  /** 오래 남은 할 일 아래에 빈 하위 할 일 둘을 넣고 그 메모를 편집한다. */
+  async function splitTodo(memo: string, block: string) {
+    const m = latest.current?.memos.find((x) => x.id === memo);
+    if (!m || m.editLock) return false;
+    const blank = () => ({ id: crypto.randomUUID(), type: "checkListItem", props: { checked: false }, content: [], children: [] });
+    let found = false;
+    const walk = (bs: Block[]): Block[] =>
+      bs.map((b) => {
+        const kids = walk((b.children ?? []) as Block[]);
+        if (b.id !== block) return { ...b, children: kids } as Block;
+        found = true;
+        return { ...b, children: [...kids, blank(), blank()] } as Block;
+      });
+    const blocks = walk(m.blocks ?? []);
+    if (!found) return false;
+    const { BlockNoteEditor } = await import("@blocknote/core");
+    const md = await BlockNoteEditor.create().blocksToMarkdownLossy(blocks as never);
+    const before = { blocks: m.blocks, md: m.md };
+    const saved = await api.save(m, blocks, md);
+    changed(saved);
+    history.current.push(
+      reversible(
+        async () => changed(await api.save(latest.current!.memos.find((x) => x.id === memo)!, blocks, md)),
+        async () => changed(await api.save(latest.current!.memos.find((x) => x.id === memo)!, before.blocks as Block[], before.md)),
+      ),
+    );
+    focus(memo);
+    edit({ id: memo, start: performance.now() });
+    return true;
+  }
+  /** 오늘(지금 이후), 없으면 내일 시간표의 첫 빈 한 시간에 넣는다. */
+  async function scheduleTodo(memo: string, text: string) {
+    const today = latest.current!.today;
+    const t = new Date(today + "T12:00:00Z");
+    t.setUTCDate(t.getUTCDate() + 1);
+    const tomorrow = t.toISOString().slice(0, 10);
+    const now = new Date();
+    const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const open = [(prefs?.start ?? 7) * 60, (prefs?.end ?? 19) * 60];
+    const title = text.length > 40 ? text.slice(0, 40) + "…" : text;
+    for (const [d, from, word] of [
+      [today, local === today ? now.getHours() * 60 + now.getMinutes() : 24 * 60, "오늘"],
+      [tomorrow, 0, "내일"],
+    ] as const) {
+      const rows = await api.slots(d);
+      const free = freeSlot(rows, Math.max(from, open[0]), open[1]);
+      if (!free) continue;
+      const id = crypto.randomUUID();
+      await api.slots(d, [...rows, { id, ...free, title, memo, alert: true }]);
+      window.dispatchEvent(new Event("deskboard:slots"));
+      history.current.push(
+        reversible(
+          async () => {
+            await api.slots(d, [...(await api.slots(d)), { id, ...free, title, memo, alert: true }]);
+            window.dispatchEvent(new Event("deskboard:slots"));
+          },
+          async () => {
+            await api.slots(d, (await api.slots(d)).filter((r) => r.id !== id));
+            window.dispatchEvent(new Event("deskboard:slots"));
+          },
+        ),
+      );
+      say(`${word} ${free.start} 시간표에 넣었어요`);
+      return;
+    }
+    throw Error("오늘과 내일 시간표에 빈 시간이 없어요");
+  }
+  /** 지난주 돌아보기를 화면 가운데 새 메모로 남긴다. */
+  async function weekMemo(md: string) {
+    const m = await api.create(point(innerWidth / 2 - 160 * z, innerHeight / 2 - 120 * z), "text", md);
+    set((d) => d && { ...d, memos: [...d.memos, m] });
+    history.current.push(
+      reversible(
+        async () => {
+          await api.restore(m.id);
+          set(await load());
+        },
+        async () => {
+          await api.remove(m.id);
+          set((d) => d && { ...d, memos: d.memos.filter((x) => x.id !== m.id) });
+        },
+      ),
+    );
+    requestAnimationFrame(() => focus(m.id));
+    say("지난주 돌아보기를 메모로 남겼어요");
   }
   function reveal(d: Day, m: Memo) {
     if (!m.group || !d.groups?.some(g => g.id === m.group && g.collapsed)) return;
@@ -1367,13 +1463,29 @@ export function Board() {
         />
       )}
       {!past && !splitting && (
-        <Band
-          data={ai.tidy}
-          setData={ai.setTidy}
-          reload={reload}
-          history={history}
-          glow={glow}
-        />
+        <div className="band-stack">
+          <Band
+            data={ai.tidy}
+            setData={ai.setTidy}
+            reload={reload}
+            history={history}
+            glow={glow}
+            pack={pack}
+          />
+          {prefs?.morning !== false && (
+            <Morning
+              today={day.today}
+              aiReady={ai.ready}
+              go={(id) => {
+                focus(id);
+                select([id]);
+              }}
+              split={splitTodo}
+              schedule={scheduleTodo}
+              note={weekMemo}
+            />
+          )}
+        </div>
       )}
       {splitting && !past && (
         <SplitPanel

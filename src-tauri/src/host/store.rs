@@ -1,4 +1,4 @@
-use crate::core::{layout::*, sensitive};
+use crate::core::{layout::*, sensitive, todos};
 use chrono::Local;
 use serde_json::{json, Value as V};
 use sha2::{Digest, Sha256};
@@ -183,6 +183,7 @@ impl Store {
             return Err(ERR.into());
         }
         s.commit()?;
+        let _ = s.scan_todos();
         Ok(s)
     }
     pub fn dir(&self, day: &str) -> PathBuf {
@@ -327,7 +328,52 @@ impl Store {
         write(&journal, &json!({"doc":doc,"md":md}))?;
         atomic(&p.with_extension("md"), md.as_bytes())?;
         write(&p.with_extension("blocks.json"), &doc)?;
-        fs::remove_file(journal).map_err(|_| ERR.into())
+        fs::remove_file(journal).map_err(|_| ERR)?;
+        self.track(m, &doc["blocks"]);
+        Ok(())
+    }
+    // ---------- FR-71·FR-72: 할 일 기록 ----------
+    pub(super) fn todos_path(&self) -> PathBuf {
+        self.root.join(".deskboard/todos.json")
+    }
+    pub fn todos(&self) -> V {
+        read(self.todos_path()).ok().filter(|v| v["todos"].is_object()).unwrap_or_else(todos::empty)
+    }
+    fn track(&self, m: &V, blocks: &V) {
+        let Some(id) = m["id"].as_str() else { return };
+        if m["home"].as_str().is_some_and(|h| h > self.day.as_str()) {
+            return;
+        }
+        let mut t = self.todos();
+        if todos::observe(&mut t, id, &self.day, &self.day, &todos::items(blocks)) {
+            let _ = write(&self.todos_path(), &t);
+        }
+    }
+    /// 오늘 판의 남은 할 일 블록 id.
+    pub fn open_todos(&self) -> Vec<(String, String, bool)> {
+        let mut out = vec![];
+        for m in self.items() {
+            let Ok(doc) = self.memo(m) else { continue };
+            for it in todos::items(&doc["blocks"]).into_iter().filter(|i| !i.checked) {
+                out.push((it.id, m["id"].as_str().unwrap_or("").to_owned(), m["editLock"] == true));
+            }
+        }
+        out
+    }
+    /// 시작할 때와 하루 넘길 때 오늘 판의 할 일을 훑는다. 기록이 처음이면 메모를 처음 쓴 날부터 센다.
+    pub fn scan_todos(&self) -> Result<()> {
+        let fresh = !self.todos_path().exists();
+        let mut t = self.todos();
+        let mut open = vec![];
+        for m in self.items() {
+            let Ok(doc) = self.memo(m) else { continue };
+            let found = todos::items(&doc["blocks"]);
+            let first = if fresh { m["home"].as_str().filter(|h| valid_day(h)).unwrap_or(&self.day) } else { &self.day };
+            todos::observe(&mut t, m["id"].as_str().unwrap_or(""), first, &self.day, &found);
+            open.extend(found.into_iter().filter(|i| !i.checked).map(|i| i.id));
+        }
+        todos::prune(&mut t, &self.day, &open);
+        write(&self.todos_path(), &t)
     }
     fn parts(&self, md: &str) -> Result<Vec<String>> {
         let file = self.root.join(".deskboard/sensitive.salt");

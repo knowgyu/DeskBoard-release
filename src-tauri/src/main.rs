@@ -62,6 +62,8 @@ fn main() {
             host::ai::ai_tidy,
             host::ai::ai_split,
             host::ai::ai_ask,
+            host::morning::morning,
+            host::ai::ai_week,
             host::ai::ai_split_apply
         ])
         .setup(move |app| {

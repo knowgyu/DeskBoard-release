@@ -4,7 +4,7 @@
 //! - `codex` / `claude` / `gemini`: the official CLIs, already signed in. We never read their tokens.
 //! Logs: none with prompt or memo text. Keys live only in Windows Credential Manager (FR-58).
 use super::store::{read, write, Result, Store, ERR};
-use crate::core::suggest;
+use crate::core::{sensitive, suggest};
 use serde_json::{json, Value as V};
 use std::{
     collections::HashMap,
@@ -701,6 +701,63 @@ pub async fn ai_test(app: AppHandle) -> Result<V> {
     .map_err(|_| ERR.to_string())?
 }
 
+// ---------- week review (FR-72) ----------
+
+/// 보낼 수 있는 메모의 줄인지. 메모 없는 일정은 그 글만 본다. 판에서 찾지 못한 메모는 보내지 않는다.
+fn week_allowed(s: &mut Store, memo: &V, days: &[&str]) -> bool {
+    let Some(id) = memo.as_str() else { return true };
+    let item = match s.item(id) {
+        Ok(m) => m.clone(),
+        Err(_) => match days.iter().rev().find_map(|d| {
+            read(s.dir(d).join("board.json")).ok()?["memos"].as_array()?.iter().find(|m| m["id"] == id).cloned()
+        }) {
+            Some(m) => m,
+            None => return false,
+        },
+    };
+    s.for_ai(&item).is_ok_and(|d| d["locked"] != true)
+}
+
+/// FR-72: 지난주 돌아보기 요약(사용자가 누를 때만). AI 제외 메모와 민감한 줄은 보내지 않는다.
+#[tauri::command]
+pub async fn ai_week(app: AppHandle) -> Result<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, cfg, lines) = {
+            let mut s = db(&app).lock().map_err(|_| ERR)?;
+            let cfg = config(&s.root);
+            if !ready(&cfg) {
+                return Err("AI 연결이 꺼져 있어요".to_string());
+            }
+            let w = super::morning::summary(&s)["week"].clone();
+            if w.is_null() {
+                return Err(ERR.into());
+            }
+            let (from, to) = (w["from"].as_str().unwrap_or(""), w["to"].as_str().unwrap_or(""));
+            let dates = s.dates();
+            let days: Vec<&str> = dates.iter().map(String::as_str).filter(|d| *d >= from && *d <= to).collect();
+            let mut lines = vec![];
+            for (key, label) in [("done", "끝낸 일"), ("slots", "일정"), ("left", "남은 일")] {
+                for v in w[key].as_array().into_iter().flatten() {
+                    let text = v["text"].as_str().or(v["title"].as_str()).unwrap_or("").trim().to_owned();
+                    if text.is_empty() || !sensitive::fingerprints(&text, b"week").is_empty() || !week_allowed(&mut s, &v["memo"], &days) {
+                        continue;
+                    }
+                    let when = v["day"].as_str().map(|d| format!("{} {} ", &d[5..], v["start"].as_str().unwrap_or(""))).unwrap_or_default();
+                    lines.push((label.to_string(), format!("{when}{text}")));
+                }
+            }
+            (s.root.clone(), cfg, lines)
+        };
+        if lines.is_empty() {
+            return Err("보낼 기록이 없어요".to_string());
+        }
+        let answer = ask(&root, &cfg, &suggest::week_schema(), &suggest::week_prompt(&lines))?;
+        suggest::validate_week(&answer).ok_or_else(|| "요약을 만들지 못했어요".to_string())
+    })
+    .await
+    .map_err(|_| ERR.to_string())?
+}
+
 // ---------- tidy suggestions (FR-53, FR-55) ----------
 
 static ATTEMPTED: Mutex<String> = Mutex::new(String::new());
@@ -866,6 +923,22 @@ fn apply_tidy(s: &mut Store, item: &V, from: &str) -> Result<Snapshot> {
                 snap.trashed.push(id.clone());
             }
         }
+        "group" => {
+            // FR-71: 내용은 그대로, 묶음만 만든다. 자리는 판이 모은다(되돌리면 판 전체가 돌아간다).
+            let gid = format!("g_{}", ulid::Ulid::new());
+            let title: String = item["title"].as_str().unwrap_or("묶음").chars().take(60).collect();
+            let left: Vec<V> = s.items().iter()
+                .filter(|m| !ids.iter().any(|i| m["id"] == i.as_str()) && m["group"].is_string())
+                .map(|m| m["group"].clone()).collect();
+            let mut groups = s.board["groups"].as_array().cloned().unwrap_or_default();
+            groups.retain(|g| left.contains(&g["id"]));
+            groups.push(json!({"id":gid,"title":title,"color":"blue"}));
+            if !crate::core::layout::valid_groups(&json!(groups)) {
+                return Err(ERR.into());
+            }
+            s.board["groups"] = json!(groups);
+            s.patch(ids.iter().map(|i| json!({"id":i,"group":gid})).collect())?;
+        }
         "to_timetable" => {
             snap.slots = Some(slots_of(s));
             add_slot(s, item["start"].as_str().ok_or(ERR)?, item["end"].as_str().ok_or(ERR)?, item["title"].as_str().ok_or(ERR)?, &ids[0])?;
@@ -930,6 +1003,7 @@ pub fn ai_tidy(app: AppHandle, op: String, index: Option<usize>) -> Result<V> {
     if op == "close" {
         f["closed"] = json!(true);
         write(&path, &f)?;
+        f["ready"] = json!(ready(&config(&s.root)));
         return Ok(f);
     }
     let i = index.ok_or(ERR)?;
@@ -955,6 +1029,8 @@ pub fn ai_tidy(app: AppHandle, op: String, index: Option<usize>) -> Result<V> {
     };
     f["items"][i]["status"] = json!(status);
     write(&path, &f)?;
+    // 화면은 ready가 없으면 띠를 숨긴다. 하나를 받은 뒤에도 나머지 제안이 남아 있어야 한다.
+    f["ready"] = json!(ready(&config(&s.root)));
     Ok(f)
 }
 
@@ -1013,7 +1089,7 @@ pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
             return Ok(json!({"answer":null,"reason":"무엇을 찾을지 알 수 없어요"}));
         }
         // 질문도 AI로 가는 글이다(FR-64).
-        if !crate::core::sensitive::fingerprints(&q, b"question").is_empty() {
+        if !sensitive::fingerprints(&q, b"question").is_empty() {
             return Ok(json!({"answer":null,"reason":"질문에 민감한 정보가 있어 보내지 않았어요"}));
         }
         let (root, cfg, sent) = {
@@ -1226,6 +1302,16 @@ mod tests {
         assert_eq!(slots_of(&s)["blocks"][0]["memo"], c.as_str());
         undo(&mut s, snap).unwrap();
         assert_eq!(slots_of(&s)["blocks"], json!([]));
+        // FR-71 묶음 제안: 어제 판에만 있던 메모도 가져와 한 묶음으로. 되돌리면 묶음도 가져온 메모도 사라진다.
+        let snap = apply_tidy(&mut s, &json!({"action":"group","ids":[c,a],"title":"장비 구매"}), "2026-12-14").unwrap();
+        let gid = s.item(&c).unwrap()["group"].clone();
+        assert!(crate::core::layout::valid_group(gid.as_str().unwrap()));
+        assert_eq!(s.item(&a).unwrap()["group"], gid);
+        assert_eq!(s.board["groups"], json!([{"id":gid,"title":"장비 구매","color":"blue"}]));
+        assert_eq!(s.memo(s.item(&c).unwrap()).unwrap()["md"], "회의 1", "내용은 그대로");
+        undo(&mut s, snap).unwrap();
+        assert!(s.item(&c).unwrap()["group"].is_null() && s.item(&a).is_err());
+        assert_eq!(s.board["groups"], json!([]));
         s.patch(vec![json!({"id":b,"pinned":true})]).unwrap();
         for bad in [json!({"action":"remove_checked","ids":[b]}), json!({"action":"merge","ids":[c,b]})] {
             assert!(apply_tidy(&mut s,&bad,"2026-12-14").is_err());
