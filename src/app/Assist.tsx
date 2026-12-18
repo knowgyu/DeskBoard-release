@@ -25,8 +25,16 @@ type History = MutableRefObject<Step[]>;
 export function useAi(today?: string) {
   const [cfg, setCfg] = useState<AiConfig>();
   const [tidy, setTidy] = useState<Suggestions>(null);
+  const [opened, open] = useState(0);
+  async function request() {
+    const next = await api.suggestions(true);
+    setTidy(next);
+    open((n) => n + 1);
+    if (next?.busy) await refresh();
+  }
   const refresh = () => api.suggestions().then(setTidy, () => setTidy(null));
   useEffect(() => {
+    open(0);
     api.ai().then(setCfg);
     refresh();
     const offs = [
@@ -42,6 +50,8 @@ export function useAi(today?: string) {
     cfg,
     ready: !!cfg?.ok && cfg.kind !== "off",
     tidy,
+    request,
+    opened,
     setTidy,
     refresh,
   };
@@ -100,6 +110,8 @@ const icons = {
 };
 
 export function Band({
+  opened,
+  request,
   data,
   setData,
   reload,
@@ -107,6 +119,8 @@ export function Band({
   glow,
   pack,
 }: {
+  opened: number;
+  request: () => void;
   data: Suggestions;
   setData: (s: Suggestions) => void;
   reload: () => Promise<void>;
@@ -118,10 +132,30 @@ export function Band({
   const [open, show] = useState(false);
   const [busy, work] = useState(false);
   const [error, fail] = useState("");
+  useEffect(() => {
+    show(opened > 0);
+    fail("");
+  }, [opened]);
   if (!data || !data.ready || data.closed) return null;
   const items = data.items.map((t, i) => ({ t, i }));
   const waiting = items.filter((x) => x.t.status === "open");
-  if (!waiting.length) return null;
+  const count = data.sent ? <span className="ui-small">어제 메모 {data.sent}개를 AI에 보냈어요</span> : null;
+  if (!waiting.length) {
+    if (!data.busy && !data.failed && !open && !data.sent) return null;
+    if (data.items.length && !open) return null;
+    return (
+      <div className="band-wrap">
+        <div className="band ui-body" role="status">
+          <Sparkles className="spark" size={16} />
+          <span>{data.busy ? "어제 메모를 정리하고 있어요…" : data.failed ? "정리 제안을 만들지 못했어요" :
+            data.sent === 0 ? "AI에 보낼 어제 메모가 없어요" : "남은 정리 제안이 없어요"}
+          {count && <><br />{count}</>}</span>
+          {data.failed && <button className="go" onClick={request}>다시 시도</button>}
+          {!data.busy && <button className="x" aria-label="제안 닫기" onClick={async () => setData(await api.tidy("close"))}><X size={16} /></button>}
+        </div>
+      </div>
+    );
+  }
   async function accept(list: { t: Tidy; i: number }[]) {
     work(true);
     fail("");
@@ -152,7 +186,7 @@ export function Band({
     <div className="band-wrap">
       <div className="band ui-body" role="status">
         <Sparkles className="spark" size={16} />
-        어제 메모 정리 제안이 {waiting.length}개 있어요
+        <span>어제 메모 정리 제안이 {waiting.length}개 있어요{count && <><br />{count}</>}</span>
         <button className="go" onClick={() => show(!open)}>
           {open ? "접기" : "보기"}
         </button>
@@ -350,6 +384,7 @@ export function AiPrefs() {
         : "연결됐어요 (" + ((c.ms ?? 0) / 1000).toFixed(1) + "초)",
     );
   }
+  const minute = draft.tidyMinute ?? 480;
   const cli = draft.kind !== "off" && draft.kind !== "api";
   return (
     <>
@@ -417,12 +452,31 @@ export function AiPrefs() {
         <>
           <div className="row">
             {cfg.ok
-              ? "연결 확인됨 · 정리 제안이 켜져 있어요"
+              ? "연결 확인됨"
               : "연결 확인 전이에요"}
             <button disabled={testing} onClick={check}>
               {testing ? "확인 중…" : "연결 확인"}
             </button>
           </div>
+          <label className="row">
+            아침 정리 자동 실행
+            <input type="checkbox" disabled={testing} checked={minute >= 0}
+              onChange={(e) => save({ ...draft, tidyMinute: e.target.checked ? 480 : -1 })} />
+          </label>
+          {minute >= 0 && (
+            <label className="row">
+              아침 정리 제안 시각
+              <input type="time" disabled={testing}
+                value={String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0")}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const [h, m] = e.target.value.split(":").map(Number);
+                  setDraft({ ...draft, tidyMinute: h * 60 + m });
+                }}
+                onBlur={() => minute !== cfg.tidyMinute && save(draft)} />
+            </label>
+          )}
+          <small>{minute >= 0 ? "예약 시각이나 그 뒤 처음 켤 때 하루 한 번 요청해요. 실패해도 자동으로 다시 보내지 않아요." : "판 위의 반짝이 버튼을 누를 때만 정리해요."}</small>
           <small>아침 정리는 어제 판의 글(고정·꺼낸 메모는 참고용), 나누기는 선택한 글만 보내요. 이미지·AI 제외·편집 잠금 메모는 빼요.</small>
           <small>자동 감지는 민감한 정보를 놓칠 수 있어요. 중요한 메모는 직접 AI에서 제외해 주세요.</small>
         </>

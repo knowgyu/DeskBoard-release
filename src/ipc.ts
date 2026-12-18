@@ -45,6 +45,7 @@ export type Morning = {
 export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
 export type AiConfig = {
   kind: AiKind;
+  tidyMinute?: number;
   url: string;
   model: string;
   ok: boolean;
@@ -73,6 +74,9 @@ export type Suggestions = {
   closed: boolean;
   ready: boolean;
   items: Tidy[];
+  busy?: boolean;
+  failed?: boolean;
+  sent?: number;
 } | null;
 export type Part = {
   kind: "todo" | "schedule" | "contact" | "note";
@@ -87,7 +91,7 @@ export const api = {
   aiTest: () => invoke<AiConfig>("ai_test"),
   /** Claude Code·Codex CLI의 로그인 창을 연다. */
   aiLogin: () => invoke<void>("ai_login"),
-  suggestions: () => invoke<Suggestions>("ai_suggestions"),
+  suggestions: (manual = false) => invoke<Suggestions>("ai_suggestions", { manual }),
   tidy: (op: "apply" | "reject" | "undo" | "close", index?: number) =>
     invoke<Suggestions>("ai_tidy", { op, index }),
   split: (id: string) => invoke<Part[]>("ai_split", { id }),

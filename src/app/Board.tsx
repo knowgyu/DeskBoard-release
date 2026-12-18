@@ -1423,6 +1423,13 @@ export function Board() {
             )
           )}
         </label>
+        {!past && ai.ready && (
+          <button aria-label="아침 정리 제안" disabled={ai.tidy?.busy || !!splitting}
+            title={ai.tidy?.busy ? "정리하는 중…" : ai.tidy?.failed ? "AI 정리 다시 시도" : ai.tidy ? "오늘 정리 제안 다시 보기" : "AI로 어제 메모 정리하기"}
+            onClick={() => ai.request().catch((e) => say(String(e)))}>
+            <Sparkles />
+          </button>
+        )}
         <button aria-label="설정" onClick={() => configure(!settings)}>
           <Settings />
         </button>
@@ -1465,6 +1472,9 @@ export function Board() {
       {!past && !splitting && (
         <div className="band-stack">
           <Band
+            key={day.today}
+            opened={ai.opened}
+            request={() => ai.request().catch((e) => say(String(e)))}
             data={ai.tidy}
             setData={ai.setTidy}
             reload={reload}

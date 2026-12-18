@@ -26,9 +26,9 @@ fn file(root: &Path) -> PathBuf {
     root.join("ai.json")
 }
 pub fn config(root: &Path) -> V {
-    let mut v = json!({"kind":"off","url":"","model":"","ok":false});
+    let mut v = json!({"kind":"off","url":"","model":"","ok":false,"tidyMinute":480});
     if let Ok(saved) = read(file(root)) {
-        for k in ["kind", "url", "model", "ok"] {
+        for k in ["kind", "url", "model", "ok", "tidyMinute"] {
             if !saved[k].is_null() {
                 v[k] = saved[k].clone()
             }
@@ -621,6 +621,8 @@ pub async fn ai_settings(app: AppHandle, value: Option<V>, key: Option<String>) 
                 return Err("주소나 모델 이름을 확인해 주세요".to_string());
             }
             let old = config(&root);
+            let minute = v["tidyMinute"].as_i64().or(old["tidyMinute"].as_i64()).unwrap_or(480);
+            if !(-1..1440).contains(&minute) { return Err(ERR.into()); }
             let same = old["kind"] == kind && old["url"] == url.as_str() && old["model"] == model.as_str();
             if isolated() && key.is_some() { return Err(ERR.into()); }
             match key.as_deref() {
@@ -634,7 +636,8 @@ pub async fn ai_settings(app: AppHandle, value: Option<V>, key: Option<String>) 
                 None => {}
             }
             let ok = same && key.is_none() && old["ok"] == true;
-            write(&file(&root), &json!({"kind":kind,"url":url,"model":model,"ok":ok}))?;
+            write(&file(&root), &json!({"kind":kind,"url":url,"model":model,"ok":ok,"tidyMinute":minute}))?;
+            super::clock::wake(false);
             let _ = app.emit("ai_changed", ());
         }
         Ok(view(&root))
@@ -760,7 +763,7 @@ pub async fn ai_week(app: AppHandle) -> Result<String> {
 
 // ---------- tidy suggestions (FR-53, FR-55) ----------
 
-static ATTEMPTED: Mutex<String> = Mutex::new(String::new());
+static RUNNING: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn tidy_file(s: &Store) -> PathBuf {
     s.dir(&s.day).join("suggestions.json")
@@ -770,31 +773,67 @@ fn previous(s: &Store) -> Option<String> {
     (st["day"] == s.day.as_str()).then(|| st["previous"].as_str().map(Into::into)).flatten()
 }
 
-/// Called by the clock thread (store locked). Starts generation in the background once per day:
-/// right after rollover, or at the next start if the PC was off.
-pub fn kick(app: &AppHandle, s: &Store) {
-    let cfg = config(&s.root);
-    if !ready(&cfg) || tidy_file(s).exists() {
-        return;
-    }
-    let Some(prev) = previous(s) else { return };
-    {
-        let mut a = ATTEMPTED.lock().unwrap();
-        if *a == s.day {
-            return;
+// The scheduled minute belongs to the board day, which can cross midnight.
+fn tidy_at(day: &str, boundary: i64, cfg: &V) -> Option<chrono::NaiveDateTime> {
+    let minute = cfg["tidyMinute"].as_i64().unwrap_or(480);
+    if !(0..1440).contains(&minute) { return None; }
+    let start = day.parse::<chrono::NaiveDate>().ok()?.and_hms_opt(0, 0, 0)?;
+    Some(start + chrono::Duration::minutes(if minute < boundary { minute + 1440 } else { minute }))
+}
+
+// Store lock serializes the timer and button. An interrupted request stays manual-only.
+fn reserve(path: &Path, day: &str, prev: &str, manual: bool) -> Result<bool> {
+    if path.try_exists().map_err(|_| ERR)? {
+        if !manual { return Ok(false); }
+        let mut v = read(path)?;
+        if v["failed"] != true {
+            v["closed"] = json!(false);
+            write(path, &v)?;
+            return Ok(false);
         }
-        *a = s.day.clone();
     }
+    write(path, &json!({"v":1,"day":day,"from":prev,"closed":false,"failed":true,"items":[]}))?;
+    Ok(true)
+}
+
+pub fn kick(app: &AppHandle, s: &Store) -> Option<i64> {
+    use chrono::{Local, TimeZone};
+    let cfg = config(&s.root);
+    if !ready(&cfg) || tidy_file(s).exists() { return None; }
+    let at = tidy_at(&s.day, super::clock::boundary(s), &cfg)?;
+    if Local::now().naive_local() < at {
+        return Local.from_local_datetime(&at).earliest().map(|t| t.timestamp());
+    }
+    if previous(s).is_some() {
+        if let Err(e) = start_tidy(app, s, cfg, false) {
+            let _ = app.emit("store_error", e);
+        }
+    }
+    None
+}
+
+fn start_tidy(app: &AppHandle, s: &Store, cfg: V, manual: bool) -> Result<()> {
+    if !ready(&cfg) { return Err("AI 연결을 먼저 확인해 주세요".into()); }
+    let prev = previous(s).ok_or("정리할 이전 판이 없어요")?;
+    let path = tidy_file(s);
+    let mut running = RUNNING.lock().map_err(|_| ERR)?;
+    if running.is_some() || !reserve(&path, &s.day, &prev, manual)? { return Ok(()); }
+    *running = Some(path);
     let app = app.clone();
     let today = s.day.clone();
     std::thread::spawn(move || {
         let _ = generate(&app, &today, &prev, &cfg);
+        *RUNNING.lock().unwrap() = None;
+        let _ = app.emit("suggestions", ());
+        super::clock::wake(false);
     });
+    Ok(())
 }
 
 fn generate(app: &AppHandle, today: &str, prev: &str, cfg: &V) -> Result<()> {
     let (root, sent) = {
         let mut s = db(app).lock().map_err(|_| ERR)?;
+        if s.day != today { return Ok(()); }
         let b = read(s.dir(prev).join("board.json"))?;
         let memos: Vec<V> = b["memos"].as_array().ok_or(ERR)?.iter().filter_map(|m| {
             let before = s.item(m["id"].as_str()?).ok().map(|v| v["locked"] == true);
@@ -810,6 +849,7 @@ fn generate(app: &AppHandle, today: &str, prev: &str, cfg: &V) -> Result<()> {
         vec![]
     } else {
         let answer = ask(&root, cfg, &suggest::tidy_schema(), &suggest::tidy_prompt(&sent))?;
+        if !answer["suggestions"].is_array() { return Err(ERR.into()); }
         let mut items = suggest::validate_tidy(&answer, &sent);
         for it in &mut items {
             let names: Vec<String> = it["ids"].as_array().into_iter().flatten().filter_map(|i| {
@@ -823,17 +863,20 @@ fn generate(app: &AppHandle, today: &str, prev: &str, cfg: &V) -> Result<()> {
     if s.day != today {
         return Ok(());
     }
-    write(&tidy_file(&s), &json!({"v":1,"day":today,"from":prev,"closed":false,"items":items}))?;
-    drop(s);
-    let _ = app.emit("suggestions", ());
-    Ok(())
+    write(&tidy_file(&s), &json!({"v":1,"day":today,"from":prev,"closed":false,"sent":sent.len(),"items":items}))
 }
 
 #[tauri::command]
-pub fn ai_suggestions(app: AppHandle) -> Result<V> {
+pub fn ai_suggestions(app: AppHandle, manual: Option<bool>) -> Result<V> {
     let s = db(&app).lock().map_err(|_| ERR)?;
     let cfg = config(&s.root);
-    let mut v = read(tidy_file(&s)).unwrap_or(V::Null);
+    if manual == Some(true) { start_tidy(&app, &s, cfg.clone(), true)?; }
+    let path = tidy_file(&s);
+    let mut v = read(&path).unwrap_or(V::Null);
+    if v["failed"] == true && RUNNING.lock().map_err(|_| ERR)?.as_ref() == Some(&path) {
+        v["busy"] = json!(true);
+        v["failed"] = json!(false);
+    }
     if v.is_object() {
         v["ready"] = json!(ready(&cfg));
     }
@@ -1180,6 +1223,25 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn FR53_schedule_and_restart() {
+        let day = "2026-12-18";
+        let at = |t: &str| format!("{day}T{t}:00").parse::<chrono::NaiveDateTime>().unwrap();
+        let cfg = json!({});
+        assert_eq!(tidy_at(day, 240, &cfg), Some(at("08:00")));
+        assert_eq!(tidy_at(day, 240, &json!({"tidyMinute":-1})), None);
+        assert_eq!(tidy_at(day, 240, &json!({"tidyMinute":510})), Some(at("08:30")));
+        assert_eq!(tidy_at(day, 240, &json!({"tidyMinute":60})), Some(at("01:00") + chrono::Duration::days(1)));
+        let path = std::env::temp_dir().join(format!("desk-tidy-{}.json", ulid::Ulid::new()));
+        assert!(reserve(&path, day, "2026-12-17", false).unwrap());
+        assert!(!reserve(&path, day, "2026-12-17", false).unwrap());
+        assert!(reserve(&path, day, "2026-12-17", true).unwrap());
+        write(&path, &json!({"closed":true,"items":[]})).unwrap();
+        assert!(!reserve(&path, day, "2026-12-17", true).unwrap());
+        assert_eq!(read(&path).unwrap()["closed"], false);
+        std::fs::remove_file(path).unwrap();
+    }
 
     /// A tiny fake OpenAI-compatible server. `plan` maps "endpoint" → (status, body).
     fn serve(plan: Vec<(&'static str, u16, String)>) -> (String, std::thread::JoinHandle<Vec<(String, V, Option<String>)>>) {

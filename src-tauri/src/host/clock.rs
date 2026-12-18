@@ -53,7 +53,7 @@ pub fn start(app: AppHandle) {
             let db = app.state::<Mutex<Store>>();
             let Ok(mut s) = db.lock() else { break };
             let changed = check(&mut s);
-            super::ai::kick(&app, &s);
+            let tidy = changed.is_ok().then(|| super::ai::kick(&app, &s)).flatten();
             let now = Local::now().naive_local();
             let edge = Duration::minutes(boundary(&s));
             let next = (now - edge)
@@ -73,7 +73,7 @@ pub fn start(app: AppHandle) {
             }
             let alarm = super::alarm::tick(&app, &mut s, resume, boundary).unwrap_or(boundary);
             let wait = std::time::Duration::from_millis(
-                (alarm * 1000 - Local::now().timestamp_millis()).max(1) as u64,
+                (alarm.min(tidy.unwrap_or(boundary)) * 1000 - Local::now().timestamp_millis()).max(1) as u64,
             );
             drop(s);
             match changed {
