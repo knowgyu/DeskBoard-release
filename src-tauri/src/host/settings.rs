@@ -27,9 +27,9 @@ pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
     Ok(target)
 }
 pub fn current(s: &Store) -> V {
-    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true});
+    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true,"aiBlock":[]});
     if let Ok(saved) = read(s.root.join("settings.json")) {
-        for k in ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning"] {
+        for k in ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning", "aiBlock"] {
             if !saved[k].is_null() {
                 v[k] = saved[k].clone()
             }
@@ -37,6 +37,24 @@ pub fn current(s: &Store) -> V {
     }
     v["root"] = json!(s.root);
     v
+}
+/// FR-64 사용자 규칙: 이 글자가 든 메모는 AI에 보내지 않는다.
+pub fn words(root: &Path) -> Vec<String> {
+    read(root.join("settings.json"))
+        .ok()
+        .and_then(|v| v["aiBlock"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|w| w.as_str().map(|w| w.trim().to_owned()))
+        .filter(|w| w.chars().count() >= 2)
+        .collect()
+}
+fn valid_words(v: &V) -> bool {
+    v.is_null()
+        || v.as_array().is_some_and(|a| {
+            a.len() <= 50
+                && a.iter().all(|w| w.as_str().is_some_and(|w| (2..=60).contains(&w.trim().chars().count())))
+        })
 }
 pub fn startup(active: bool) -> Result<()> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -67,6 +85,7 @@ pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) ->
             || !matches!(v["drag"].as_str(), None | Some("pan" | "select"))
             || !(v["hints"].is_null() || v["hints"].is_boolean())
             || !(v["morning"].is_null() || v["morning"].is_boolean())
+            || !valid_words(&v["aiBlock"])
         {
             return Err(ERR.into());
         }

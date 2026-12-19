@@ -375,6 +375,10 @@ impl Store {
         todos::prune(&mut t, &self.day, &open);
         write(&self.todos_path(), &t)
     }
+    /// AI로 가는 짧은 글(주간 요약 줄, 질문) 검사. 사용자 규칙 포함.
+    pub fn secret(&self, text: &str, salt: &[u8]) -> bool {
+        !sensitive::fingerprints_with(text, salt, &super::settings::words(&self.root)).is_empty()
+    }
     fn parts(&self, md: &str) -> Result<Vec<String>> {
         let file = self.root.join(".deskboard/sensitive.salt");
         let salt = match fs::read(&file) {
@@ -387,7 +391,7 @@ impl Store {
             }
             _ => return Err(ERR.into()),
         };
-        Ok(sensitive::fingerprints(md, &salt))
+        Ok(sensitive::fingerprints_with(md, &salt, &super::settings::words(&self.root)))
     }
 
     // 제외를 먼저 저장한다. 문서 저장이 중단되어도 새 본문이 무방비로 남지 않는다.
@@ -561,6 +565,20 @@ mod tests {
             "https://example.org"
         );
         fs::remove_dir_all(dir).unwrap()
+    }
+    #[test]
+    fn FR64_user_words_exclude_memo_before_ai() {
+        let root = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(root.clone()).unwrap();
+        let m = s.create(json!({"x":0,"y":0}), "text", json!("ssh corp-vault-01 로그 확인")).unwrap();
+        assert_eq!(m["locked"], false);
+        // 규칙은 나중에 추가해도 보내기 직전 검사(for_ai)에서 걸린다.
+        write(&root.join("settings.json"), &json!({"aiBlock":["CORP-VAULT"]})).unwrap();
+        let sent = s.for_ai(&m).unwrap();
+        assert_eq!(sent["lockedBy"], "auto");
+        assert!(s.secret("corp-vault 질문", b"question"));
+        assert!(!s.secret("다른 질문", b"question"));
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn FR64_store_recheck_release_and_legacy() {

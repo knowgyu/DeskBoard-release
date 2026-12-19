@@ -7,6 +7,14 @@ use std::sync::LazyLock;
 static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     [
     ("token",r"\b((?:sk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-)[A-Za-z0-9_-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16})"),
+    // 형식이 알려진 개발 토큰. 접두사가 흔한 말(hf_hub_download)과 겹치지 않게 길이와 글자 종류를 맞춘다.
+    ("token",r"\b(hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|AIza[0-9A-Za-z_-]{35}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|dop_v1_[a-f0-9]{64})"),
+    // 이름에 token·secret·key·password가 든 설정값(HF_TOKEN=…, CLIENT_SECRET: …). 값은 아래 real()로 거른다.
+    ("named",r#"(?i)\b[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t]*("[^"\n]+"|'[^'\n]+'|[^\s,;"']+)"#),
+    ("flag",r#"(?i)(?:^|\s)--(?:token|password|passwd|secret|api-?key|access-token|auth-token)(?:=|[ \t]+)("[^"\n]+"|'[^'\n]+'|[^\s"']+)"#),
+    // 주소 속 사용자:비밀번호@ (git, DB 연결)
+    ("url",r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:([^\s@/]+)@"),
+    ("auth",r#"(?i)\bauthorization["']?[ \t]*:[ \t]*(?:basic|token)[ \t]+([A-Za-z0-9._~+/=-]{8,})"#),
     ("jwt",r"\b(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"),
     ("bearer",r"(?i)\bbearer[ \t]+([A-Za-z0-9._~+/=-]+)"),
     ("pem",r"(?s)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z))"),
@@ -38,12 +46,52 @@ fn luhn(value: &str) -> bool {
         .is_multiple_of(10)
 }
 
+fn digest(salt: &[u8], kind: &str, part: &str) -> String {
+    let d = Sha256::new()
+        .chain_update(salt)
+        .chain_update(kind.as_bytes())
+        .chain_update(part.as_bytes())
+        .finalize();
+    format!("{d:x}")[..16].to_owned()
+}
+
+/// 자리표시자(`$TOKEN`, `${…}`, `<your-key>`, `****`)와 숫자 설정값(`max_tokens=4096`)은 비밀이 아니다.
+fn real(kind: &str, raw: &str) -> bool {
+    if !matches!(kind, "named" | "flag" | "url" | "password") {
+        return true;
+    }
+    let v = raw.trim_matches(|c| c == '"' || c == '\'');
+    if v.starts_with(['$', '%', '<', '{', '[']) || v.contains("${") || v.contains("{{") {
+        return false;
+    }
+    if v.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '•' | '.' | '…')) {
+        return false;
+    }
+    match kind {
+        "named" | "flag" => {
+            v.chars().count() >= 8
+                && !v.chars().all(|c| c.is_ascii_digit())
+                && !matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "none" | "null")
+        }
+        _ => !v.is_empty(),
+    }
+}
+
+#[cfg(test)]
 pub fn fingerprints(text: &str, salt: &[u8]) -> Vec<String> {
+    fingerprints_with(text, salt, &[])
+}
+
+/// `words`: 설정의 "이 글자가 들어간 메모는 AI에 보내지 않기"(대소문자 무시).
+pub fn fingerprints_with(text: &str, salt: &[u8], words: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for (kind, rule) in RULES.iter() {
         for captures in rule.captures_iter(text) {
             let raw = &captures[1];
             let normalized;
+            if !real(kind, raw) {
+                continue;
+            }
             let part = if matches!(*kind, "card" | "resident" | "account") {
                 normalized = raw.replace([' ', '-'], "");
                 if *kind == "card" && !luhn(&normalized) {
@@ -53,12 +101,14 @@ pub fn fingerprints(text: &str, salt: &[u8]) -> Vec<String> {
             } else {
                 raw
             };
-            let digest = Sha256::new()
-                .chain_update(salt)
-                .chain_update(kind.as_bytes())
-                .chain_update(part.as_bytes())
-                .finalize();
-            found.push(format!("{digest:x}")[..16].to_owned());
+            found.push(digest(salt, kind, part));
+        }
+    }
+    let lower = text.to_lowercase();
+    for word in words {
+        let w = word.trim().to_lowercase();
+        if !w.is_empty() && lower.contains(&w) {
+            found.push(digest(salt, "word", &w));
         }
     }
     found.sort_unstable();
@@ -134,6 +184,59 @@ mod tests {
         ] {
             assert!(fingerprints(text, b"test").is_empty());
         }
+    }
+    #[test]
+    fn FR64_detect_dev_tokens_env_flags_and_urls() {
+        let samples = [
+            "hf_AbCdEfGhIjKlMnOpQrStUvWxYz01234567",
+            "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+            "npm_abcdefghijklmnopqrstuvwxyz0123456789",
+            "pypi-AgEIcHlwaS5vcmcCJGFiY2RlZmdoLWlqa2wtbW5vcC1xcnN0LXV2d3h5ejAxMjM0",
+            "sk_live_abcdefghijklmnop1234",
+            "export HF_TOKEN=abcd1234efgh",
+            "GITHUB_TOKEN: ghx9abcdefgh12",
+            "CLIENT_SECRET=s3cr3tvalue99",
+            "docker run -e WANDB_API_KEY=abcdef0123456789 img",
+            "x-api-key: abcdef123456",
+            "huggingface-cli login --token abcdefgh1234",
+            "curl --password 'pa ss word'",
+            "git clone https://kim:Passw0rd@git.example.com/repo.git",
+            "postgres://app:Sup3rS3cret@db:5432/main",
+            "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+            "Server=db;User Id=sa;Password=Pa55word;",
+        ];
+        for (i, sample) in samples.iter().enumerate() {
+            assert!(!fingerprints(sample, b"test").is_empty(), "sample {i}: {sample}");
+        }
+    }
+    #[test]
+    fn FR64_skip_code_config_and_placeholders() {
+        for text in [
+            "from huggingface_hub import hf_hub_download",
+            "HF_HUB_ENABLE_HF_TRANSFER=1",
+            "max_tokens=4096",
+            "max_new_tokens: 512",
+            "export HF_TOKEN=$HF_TOKEN",
+            "password: ${DB_PASSWORD}",
+            "API_KEY=<your-api-key>",
+            "GITHUB_TOKEN=********",
+            "--token \"$TOKEN\"",
+            "token_type: bearer",
+            "https://github.com/org/repo",
+            "git@github.com:org/repo.git",
+            "use_auth_token=True",
+            "secret: true",
+        ] {
+            assert!(fingerprints(text, b"test").is_empty(), "{text}");
+        }
+    }
+    #[test]
+    fn FR64_user_words() {
+        let text = "서버 corp-vault-01 접속";
+        assert!(fingerprints(text, b"t").is_empty());
+        let a = fingerprints_with(text, b"t", &["CORP-VAULT".into(), " ".into()]);
+        assert_eq!(a.len(), 1);
+        assert!(fingerprints_with("다른 서버", b"t", &["CORP-VAULT".into()]).is_empty());
     }
     #[test]
     fn FR64_confirm_piece_only() {

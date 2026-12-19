@@ -755,6 +755,19 @@ article.moving {
 }
 
 
+.settings label.col {
+  display: grid;
+  gap: var(--space-1);
+}
+.settings textarea {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+}
 .settings :is(input, select) {
   background: var(--surface);
   border: 1px solid var(--hairline);

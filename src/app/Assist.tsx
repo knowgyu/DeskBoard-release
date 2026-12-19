@@ -16,6 +16,7 @@ import {
   type AiConfig,
   type AiKind,
   type Part,
+  type Prefs,
   type Suggestions,
   type Tidy,
 } from "../ipc";
@@ -344,6 +345,50 @@ const choices: [AiKind, string][] = [
   ["claude", "Claude 앱"],
   ["gemini", "Gemini CLI"],
 ];
+// FR-64: 사내 토큰 접두사·서버 이름처럼 규칙이 모르는 비밀. 한 줄에 하나, 대소문자 무시.
+function BlockWords() {
+  const [prefs, setPrefs] = useState<Prefs>();
+  const [text, setText] = useState("");
+  const [note, say] = useState("");
+  useEffect(() => {
+    api.prefs().then((p) => {
+      setPrefs(p);
+      setText((p.aiBlock ?? []).join("\n"));
+    });
+  }, []);
+  if (!prefs) return null;
+  async function save() {
+    const words = [...new Set(text.split("\n").map((w) => w.trim()).filter(Boolean))];
+    if (words.some((w) => w.length < 2 || w.length > 60) || words.length > 50) {
+      say("한 줄에 2~60자, 50줄까지 넣을 수 있어요");
+      return;
+    }
+    if (words.join("\n") === (prefs!.aiBlock ?? []).join("\n")) return;
+    try {
+      const next = await api.prefs({ ...prefs!, aiBlock: words });
+      setPrefs(next);
+      setText((next.aiBlock ?? []).join("\n"));
+      say(words.length ? "저장했어요. 이 글자가 든 메모는 AI에 보내지 않아요" : "저장했어요");
+    } catch (e) {
+      say(String(e));
+    }
+  }
+  return (
+    <label className="col">
+      이 글자가 들어간 메모는 AI에 보내지 않기
+      <textarea
+        rows={3}
+        spellCheck={false}
+        placeholder={"한 줄에 하나씩 (예: 사내 토큰 앞부분, 서버 이름)"}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={save}
+      />
+      {note && <small>{note}</small>}
+    </label>
+  );
+}
+
 export function AiPrefs() {
   const [cfg, setCfg] = useState<AiConfig>();
   const [draft, setDraft] = useState<AiConfig>();
@@ -479,6 +524,7 @@ export function AiPrefs() {
           <small>{minute >= 0 ? "예약 시각이나 그 뒤 처음 켤 때 하루 한 번 요청해요. 실패해도 자동으로 다시 보내지 않아요." : "판 위의 반짝이 버튼을 누를 때만 정리해요."}</small>
           <small>아침 정리는 어제 판의 글(고정·꺼낸 메모는 참고용), 나누기는 선택한 글만 보내요. 이미지·AI 제외·편집 잠금 메모는 빼요.</small>
           <small>자동 감지는 민감한 정보를 놓칠 수 있어요. 중요한 메모는 직접 AI에서 제외해 주세요.</small>
+          <BlockWords />
         </>
       )}
       {result && <small role="status">{result}</small>}

@@ -28,6 +28,7 @@ export type Prefs = {
   hints?: boolean;
   /** FR-71·72: 아침에 오래 남은 할 일과 지난주 돌아보기. */
   morning?: boolean;
+  aiBlock?: string[];
 };
 /** FR-71·72 아침 확인(로컬). */
 export type Todo = { id: string; memo: string; text: string };

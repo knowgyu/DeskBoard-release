@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.5.1)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.5.2)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
@@ -37,7 +37,7 @@
 | **복사** | 메모를 고르고 `Ctrl+C`. 이미지가 든 메모는 이미지로 복사돼 카톡·Notion·메일에 바로 붙여넣을 수 있습니다. |
 | **검색** | `Ctrl+F` 오늘 판, `Ctrl+Shift+F` 모든 날. 왼쪽 지난 판 목록에는 날짜마다 메모 제목이 보입니다. AI를 연결했으면 모든 날 찾기에 질문을 쓰고 반짝이 단추를 눌러 지난 메모에서 답과 출처를 받을 수 있습니다. |
 | **자리 비움 가리기** | 5분 동안 입력이 없으면 판과 꺼낸 메모가 흐려집니다. |
-| **AI 정리 (선택)** | 연결해 두면 아침마다 "번호는 고정으로", "끝난 줄 지우기", "출장 메모끼리 묶기" 같은 제안을 띄우고, 지난주 돌아보기에 세 문장 요약을 붙일 수 있습니다. 받은 것만 반영합니다. 비밀번호나 키처럼 보이는 글이 든 메모는 자동으로 AI에서 뺍니다. |
+| **AI 정리 (선택)** | 연결해 두면 아침마다 "번호는 고정으로", "끝난 줄 지우기", "출장 메모끼리 묶기" 같은 제안을 띄우고, 지난주 돌아보기에 세 문장 요약을 붙일 수 있습니다. 받은 것만 반영합니다. 비밀번호, API 토큰(GitHub·허깅페이스 등), `HF_TOKEN=…` 같은 설정값, 주소 속 비밀번호가 든 메모는 자동으로 AI에서 뺍니다. 설정에 적은 글자(사내 토큰 앞부분, 서버 이름 등)가 든 메모도 뺍니다. |
 
 <table>
 <tr>
