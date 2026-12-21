@@ -56,6 +56,7 @@ fn main() {
             snap_layout,
             host::probe::metric,
             host::ai::ai_settings,
+            host::ai::ai_models,
             host::ai::ai_test,
             host::ai::ai_login,
             host::ai::ai_suggestions,

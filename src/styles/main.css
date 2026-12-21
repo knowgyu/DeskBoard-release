@@ -855,6 +855,11 @@ article.moving {
   padding: var(--space-1);
   border-radius: var(--radius-sm);
 }
+.settings .model-picker,
+.settings .model-picker select {
+  flex: 1;
+  min-width: 0;
+}
 .settings small {
   overflow-wrap: anywhere;
 }

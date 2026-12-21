@@ -202,8 +202,8 @@ mod net {
             }
         }
     }
-    /// POST JSON. Redirects are refused so a key never follows a redirect elsewhere.
-    pub fn post(url: &str, key: Option<&str>, body: &[u8], timeout_ms: i32) -> Result<(u32, Vec<u8>), Fail> {
+    /// GET or POST JSON. Redirects are refused so a key never follows a redirect elsewhere.
+    pub fn request(url: &str, key: Option<&str>, body: Option<&[u8]>, timeout_ms: i32) -> Result<(u32, Vec<u8>), Fail> {
         let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
             (true, r)
         } else if let Some(r) = url.strip_prefix("http://") {
@@ -239,7 +239,7 @@ mod net {
             }
             let req = H(WinHttpOpenRequest(
                 conn.0,
-                wide("POST").as_ptr(),
+                wide(if body.is_some() { "POST" } else { "GET" }).as_ptr(),
                 wide(path).as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -250,7 +250,10 @@ mod net {
                 return Err(Fail::Net);
             }
             let off: u32 = WINHTTP_DISABLE_REDIRECTS;
-            WinHttpSetOption(req.0, WINHTTP_OPTION_DISABLE_FEATURE, &off as *const u32 as *const c_void, 4);
+            if WinHttpSetOption(req.0, WINHTTP_OPTION_DISABLE_FEATURE, &off as *const u32 as *const c_void, 4) == 0 {
+                return Err(Fail::Net);
+            }
+            let body = body.unwrap_or_default();
             let mut headers = String::from("Content-Type: application/json\r\nAccept: application/json\r\n");
             if let Some(k) = key {
                 headers.push_str(&format!("Authorization: Bearer {k}\r\n"));
@@ -300,6 +303,84 @@ mod net {
     }
 }
 
+fn api_root(base: &str) -> &str {
+    let base = base.trim().trim_end_matches('/');
+    base.strip_suffix("/v1").unwrap_or(base)
+}
+
+fn model_ids(items: &V, field: &str) -> std::result::Result<Vec<String>, Fail> {
+    let mut seen = std::collections::HashSet::new();
+    Ok(items.as_array().ok_or(Fail::Unreadable)?.iter()
+        .filter(|v| field != "slug" || v["visibility"] != "hide")
+        .filter_map(|v| v[field].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= 100 && id.trim() == *id
+            && !id.chars().any(char::is_control) && seen.insert(*id))
+        .map(String::from).collect())
+}
+
+fn api_models(base: &str, key: Option<&str>) -> std::result::Result<Vec<String>, Fail> {
+    let url = format!("{}/v1/models", api_root(base));
+    let (status, body) = net::request(&url, key, None, 10000)?;
+    if !(200..300).contains(&status) {
+        return Err(Fail::Http(status));
+    }
+    let v: V = serde_json::from_slice(&body).map_err(|_| Fail::Unreadable)?;
+    model_ids(&v["data"], "id")
+}
+
+fn cli_models(kind: &str, out: &str) -> std::result::Result<Vec<String>, Fail> {
+    if kind == "codex" {
+        let v: V = serde_json::from_str(out).map_err(|_| Fail::Unreadable)?;
+        return model_ids(&v["models"], "slug");
+    }
+    let v = out.lines().filter_map(|line| serde_json::from_str::<V>(line).ok())
+        .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == "models"
+            && v["response"]["subtype"] == "success").ok_or(Fail::Unreadable)?;
+    model_ids(&v["response"]["response"]["models"], "value")
+}
+
+fn installed_models(kind: &str) -> std::result::Result<Vec<String>, Fail> {
+    let exe = exe(kind).ok_or(Fail::Missing)?;
+    let (args, input): (&[&str], &str) = match kind {
+        "codex" => (&["debug", "models"], ""),
+        "claude" => (&["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--no-session-persistence", "--tools", ""],
+            concat!(r#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"#, "\n")),
+        _ => return Err(Fail::Missing),
+    };
+    let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let (code, out, err) = run(&exe, &args, input, &std::env::temp_dir(), Duration::from_secs(15))?;
+    if code != 0 {
+        return Err(classify(&err));
+    }
+    cli_models(kind, &out)
+}
+
+#[tauri::command]
+pub async fn ai_models(app: AppHandle, kind: String, url: String, use_key: bool) -> Result<Vec<String>> {
+    let root = root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg = config(&root);
+        if cfg["kind"] != kind || cfg["url"] != url {
+            return Err("연결 설정이 바뀌었어요".into());
+        }
+        check_isolation(&cfg)?;
+        match kind.as_str() {
+            "api" => {
+                let key = if use_key || ready(&cfg) { cred::get(CRED) } else { None };
+                api_models(&url, key.as_deref())
+            }
+            "codex" | "claude" => installed_models(&kind),
+            _ => return Err(ERR.into()),
+        }.map_err(|e| match e {
+            Fail::Timeout => "모델 목록 요청 시간이 초과됐어요".into(),
+            Fail::Http(404 | 405 | 501) => "서버가 모델 목록을 제공하지 않아요".into(),
+            Fail::Unreadable => "모델 목록을 읽을 수 없어요".into(),
+            _ => e.say(&kind),
+        })
+    }).await.map_err(|_| ERR.to_string())?
+}
+
 /// Pull one JSON object out of model text (fences and chatter around it are ignored).
 fn json_in(text: &str) -> Option<V> {
     let (a, b) = (text.find('{')?, text.rfind('}')?);
@@ -327,10 +408,9 @@ fn api_text(v: &V) -> Option<String> {
 /// FR-51 ①: Responses first; 404/405/501 → Chat Completions. A 400 retries once without the
 /// structured-output field (some vLLM builds reject it); the prompt already asks for JSON only.
 pub fn api(base: &str, key: Option<&str>, model: &str, schema: &V, prompt: &str, timeout_ms: i32) -> std::result::Result<V, Fail> {
-    let base = base.trim().trim_end_matches('/');
-    let root = base.strip_suffix("/v1").unwrap_or(base);
+    let root = api_root(base);
     let send = |endpoint: &str, body: V| -> std::result::Result<V, Fail> {
-        let (status, bytes) = net::post(&format!("{root}/v1/{endpoint}"), key, body.to_string().as_bytes(), timeout_ms)?;
+        let (status, bytes) = net::request(&format!("{root}/v1/{endpoint}"), key, Some(body.to_string().as_bytes()), timeout_ms)?;
         if !(200..300).contains(&status) {
             return Err(Fail::Http(status));
         }
@@ -453,7 +533,7 @@ fn classify(s: &str) -> Fail {
     }
 }
 
-fn run(exe: &Path, args: &[String], input: &str, cwd: &Path) -> std::result::Result<(i32, String, String), Fail> {
+fn run(exe: &Path, args: &[String], input: &str, cwd: &Path, timeout: Duration) -> std::result::Result<(i32, String, String), Fail> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(exe);
@@ -488,7 +568,7 @@ fn run(exe: &Path, args: &[String], input: &str, cwd: &Path) -> std::result::Res
         if let Ok(Some(st)) = child.try_wait() {
             break st.code().unwrap_or(-1);
         }
-        if start.elapsed() > TIMEOUT {
+        if start.elapsed() > timeout {
             let _ = Command::new("taskkill.exe")
                 .args(["/PID", &child.id().to_string(), "/T", "/F"])
                 .creation_flags(0x0800_0000)
@@ -530,7 +610,7 @@ fn cli(kind: &str, model: &str, schema: &V, prompt: &str, work: &Path) -> std::r
             (a, format!("{prompt}\n\nJSON schema:\n{schema}"))
         }
     };
-    let (code, out, err) = run(&exe, &args, &input, &cwd)?;
+    let (code, out, err) = run(&exe, &args, &input, &cwd, TIMEOUT)?;
     let result = match kind {
         "codex" => out
             .lines()
@@ -566,14 +646,20 @@ fn reason(out: &str, err: &str) -> String {
     line.chars().take(200).collect()
 }
 
-/// One AI call with the saved settings. `work` is a scratch folder for the CLI.
-fn ask(root: &Path, cfg: &V, schema: &V, prompt: &str) -> std::result::Result<V, String> {
+fn check_isolation(cfg: &V) -> Result<()> {
     let kind = cfg["kind"].as_str().unwrap_or("off");
-    let work = root.join(".deskboard/ai");
     if isolated() && (kind != "api" || !cfg["url"].as_str().and_then(|u| u.strip_prefix("http://127.0.0.1:"))
         .and_then(|rest| rest.strip_suffix("/v1")).is_some_and(|port| port.parse::<u16>().is_ok())) {
         return Err("시험에서는 로컬 가짜 서버만 사용해요".into());
     }
+    Ok(())
+}
+
+/// One AI call with the saved settings. `work` is a scratch folder for the CLI.
+fn ask(root: &Path, cfg: &V, schema: &V, prompt: &str) -> std::result::Result<V, String> {
+    let kind = cfg["kind"].as_str().unwrap_or("off");
+    let work = root.join(".deskboard/ai");
+    check_isolation(cfg)?;
     let started = Instant::now();
     let r = match kind {
         "api" => {
@@ -1272,13 +1358,31 @@ mod tests {
                 let mut b = vec![0; len];
                 r.read_exact(&mut b).unwrap();
                 assert!(path.ends_with(want), "{path} != {want}");
-                seen.push((path, serde_json::from_slice(&b).unwrap(), auth));
+                if path.ends_with("/models") {
+                    assert!(line.starts_with("GET ") && b.is_empty());
+                }
+                seen.push((path, if b.is_empty() { V::Null } else { serde_json::from_slice(&b).unwrap() }, auth));
                 write!(c, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
             seen
         });
         (base, h)
     }
+    #[test]
+    fn FR52_model_lists() {
+        let (base, seen) = serve(vec![("/v1/models", 200, json!({"data":[{"id":"org/model"},{"id":"org/model"},{"id":""},{"id":"b"}]}).to_string())]);
+        assert_eq!(api_models(&format!("{base}/v1/"), Some("fake")).unwrap(), ["org/model","b"]);
+        assert_eq!(seen.join().unwrap()[0].2.as_deref(), Some("Bearer fake"));
+        let (base, seen) = serve(vec![("/v1/models", 401, String::new())]);
+        assert!(matches!(api_models(&base,None), Err(Fail::Http(401))));
+        assert!(seen.join().unwrap()[0].2.is_none());
+        assert_eq!(cli_models("codex", r#"{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}"#).unwrap(), ["a"]);
+        let out = r#"{"type":"other"}
+{"type":"control_response","response":{"request_id":"models","subtype":"success","response":{"models":[{"value":"sonnet"}]}}}"#;
+        assert_eq!(cli_models("claude",out).unwrap(), ["sonnet"]);
+        assert!(cli_models("claude","{}").is_err());
+    }
+
     fn answer() -> String {
         json!({"suggestions":[{"action":"pin","ids":["m_1"],"reason":"번호","title":null,"start":null,"end":null}]}).to_string()
     }
@@ -1384,6 +1488,18 @@ mod tests {
         undo(&mut s,snap).unwrap();
         assert_eq!(s.item(&b).unwrap()["lockedBy"],"user");
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Explicit smoke test. Only request model metadata, never send a prompt.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn real_model_lists() {
+    for kind in ["codex", "claude"] {
+        let ids = installed_models(kind).unwrap();
+        println!("{kind}: {} models", ids.len());
+        assert!(!ids.is_empty());
     }
 }
 

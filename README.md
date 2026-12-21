@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.5.3)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.5.4)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
@@ -118,6 +118,7 @@ AI 없이도 모든 기능을 쓸 수 있습니다. 설정 → AI에서 하나�
 | Codex 앱 · Claude 앱 | PC에 설치된 데스크톱 앱의 명령줄을 씁니다. Codex는 앱 로그인을 그대로 씁니다. Claude는 데스크톱 앱 로그인과 별개로 Claude Code에 한 번 로그인해야 합니다. 연결 확인이 실패하면 나오는 **로그인 창 열기**로 하면 됩니다. |
 | Gemini CLI | 설치되어 로그인된 `gemini` 명령. |
 
+- 설정 → AI에서 API, Codex, Claude의 모델 목록을 자동으로 불러옵니다. 목록에 없으면 **새로고침**을 누르거나 **직접 입력**을 선택하세요. 모델을 바꾸면 **연결 확인**을 다시 눌러 주세요.
 - AI 아침 정리는 기본 **오전 8시**에 하루 한 번 실행합니다. PC가 꺼져 있었다면 그 뒤 처음 앱을 켤 때 실행합니다. 설정 → AI에서 시각을 바꾸거나 자동 실행을 끌 수 있습니다.
 - 실패하거나 도중에 앱을 닫아도 그날 자동으로 다시 요청하지 않습니다. 필요할 때만 **다시 시도**를 누르세요.
 - 판 위쪽 **반짝이 버튼**으로 미리 정리하면 그날 예약 실행은 건너뜁니다. 이미 만든 제안은 AI를 다시 부르지 않고 열며, 제안 띠에는 AI에 보낸 메모 수가 표시됩니다.

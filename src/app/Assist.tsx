@@ -396,10 +396,86 @@ function BlockWords() {
   );
 }
 
+function ModelPicker({ cfg, draft, edit, save, disabled, keyEntered }: {
+  cfg: AiConfig;
+  draft: AiConfig;
+  edit: (next: AiConfig) => void;
+  save: (next: AiConfig) => void;
+  disabled: boolean;
+  keyEntered: boolean;
+}) {
+  const { kind, url } = cfg;
+  const [ids, setIds] = useState<string[]>([]);
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [manual, setManual] = useState(kind === "gemini");
+  // Only ask once per connection. Selecting a model clears ok, but keeps this list.
+  const [needsKey] = useState(kind === "api" && cfg.has_key && !cfg.ok && !keyEntered);
+  const canLoad = kind !== "gemini" && (kind !== "api" || !!url);
+  useEffect(() => {
+    if (!canLoad || (!refresh && needsKey)) return;
+    let active = true;
+    setLoading(true);
+    setMessage("");
+    api.aiModels(kind, url, keyEntered || refresh > 0).then(
+      (list) => {
+        if (!active) return;
+        setIds(list);
+        if (!list.length) setMessage("사용할 수 있는 모델이 없어요");
+      },
+      (error) => { if (active) setMessage(String(error)); },
+    ).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [kind, url, canLoad, refresh, keyEntered, needsKey]);
+  const selected = draft.model && !ids.includes(draft.model) ? [draft.model, ...ids] : ids;
+  return (
+    <>
+      <div className="row">
+        <label className="row model-picker">
+          모델
+          <select
+            disabled={disabled}
+            value={manual ? "manual" : "id:" + draft.model}
+            onChange={(e) => {
+              const value = e.target.value;
+              setManual(value === "manual");
+              if (value !== "manual") save({ ...draft, model: value.slice(3) });
+            }}
+          >
+            <option value="id:" disabled={kind === "api"}>
+              {kind === "api" ? (loading ? "불러오는 중…" : "모델 선택") : cfg.default_model ? "기본 · " + cfg.default_model : "기본 모델"}
+            </option>
+            {selected.map((id) => <option key={id} value={"id:" + id}>{id}</option>)}
+            <option value="manual">직접 입력</option>
+          </select>
+        </label>
+        {canLoad && (
+          <button disabled={disabled || loading} onClick={() => setRefresh(refresh + 1)}>
+            {loading ? "조회 중…" : needsKey && !refresh ? "저장된 키로 조회" : "새로고침"}
+          </button>
+        )}
+      </div>
+      {message && <small role="status">{message}. 직접 입력할 수도 있어요.</small>}
+      {manual && (
+        <input
+          aria-label="모델 이름"
+          placeholder={cfg.default_model || "모델 이름"}
+          disabled={disabled}
+          value={draft.model}
+          onChange={(e) => edit({ ...draft, model: e.target.value })}
+          onBlur={() => draft.model !== cfg.model && save(draft)}
+        />
+      )}
+    </>
+  );
+}
+
 export function AiPrefs() {
   const [cfg, setCfg] = useState<AiConfig>();
   const [draft, setDraft] = useState<AiConfig>();
   const [key, setKey] = useState("");
+  const [keyRevision, setKeyRevision] = useState(0);
   const [testing, test] = useState(false);
   const [result, setResult] = useState("");
   const [detail, setDetail] = useState<AiConfig["detail"]>();
@@ -427,6 +503,9 @@ export function AiPrefs() {
       const c = await api.ai(next, k);
       setCfg(c);
       setDraft(c);
+      if (k !== undefined || c.url !== cfg?.url) {
+        setKeyRevision((rev) => k ? rev + 1 : 0);
+      }
       setKey("");
       return true;
     } catch (e) {
@@ -450,13 +529,14 @@ export function AiPrefs() {
     );
   }
   const minute = draft.tidyMinute ?? 480;
-  const cli = draft.kind !== "off" && draft.kind !== "api";
+
   return (
     <>
       <b className="ai-title">AI</b>
       <label className="row">
         연결 방식
         <select
+          disabled={testing}
           value={draft.kind}
           onChange={(e) =>
             save({ ...draft, kind: e.target.value as AiKind, model: "" })
@@ -478,6 +558,7 @@ export function AiPrefs() {
             주소
             <input
               placeholder="http://10.0.0.5:8000/v1"
+              disabled={testing}
               value={draft.url}
               onChange={(e) => setDraft({ ...draft, url: e.target.value })}
               onBlur={() => draft.url !== cfg.url && save(draft)}
@@ -491,26 +572,27 @@ export function AiPrefs() {
               placeholder={
                 cfg.has_key ? "저장됨 · 바꾸려면 입력" : "없으면 비워 두기"
               }
+              disabled={testing}
               value={key}
               onChange={(e) => setKey(e.target.value)}
               onBlur={() => key && save(draft, key)}
             />
           </label>
           {cfg.has_key && (
-            <button onClick={() => save(draft, "")}>키 지우기</button>
+            <button disabled={testing} onClick={() => save(draft, "")}>키 지우기</button>
           )}
         </>
       )}
       {draft.kind !== "off" && (
-        <label className="row">
-          모델
-          <input
-            placeholder={cli ? draft.default_model || "기본 모델" : "모델 이름"}
-            value={draft.model}
-            onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-            onBlur={() => draft.model !== cfg.model && save(draft)}
-          />
-        </label>
+        <ModelPicker
+          key={JSON.stringify([cfg.kind, cfg.url, cfg.has_key, keyRevision])}
+          cfg={cfg}
+          draft={draft}
+          edit={setDraft}
+          save={save}
+          disabled={testing || draft.url !== cfg.url || !!key}
+          keyEntered={keyRevision > 0}
+        />
       )}
       <small>{cfg.where}</small>
       {draft.kind !== "off" && (

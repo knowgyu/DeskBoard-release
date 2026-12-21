@@ -90,6 +90,8 @@ export type Part = {
 export const api = {
   ai: (value?: AiConfig, key?: string) =>
     invoke<AiConfig>("ai_settings", { value, key }),
+  aiModels: (kind: AiKind, url: string, useKey: boolean) =>
+    invoke<string[]>("ai_models", { kind, url, useKey }),
   aiTest: () => invoke<AiConfig>("ai_test"),
   /** Claude Code·Codex CLI의 로그인 창을 연다. */
   aiLogin: () => invoke<void>("ai_login"),
