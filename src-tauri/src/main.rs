@@ -26,6 +26,8 @@ fn main() {
     builder
         .invoke_handler(tauri::generate_handler![
             host::tray::tray_action,
+            host::update::update_status,
+            host::update::install_update,
             host::settings::preferences,
             host::settings::change_folder,
             release_sensitive,
@@ -88,6 +90,7 @@ fn main() {
                 .cloned()
                 .collect();
             let root = db.root.clone();
+            host::update::Updates::init(app.handle(), custom, host::settings::current(&db)["autoUpdate"] == true);
             app.manage(Mutex::new(db));
             host::windows::init(app.handle(), root, notes, custom)?;
             host::clock::start(app.handle().clone());

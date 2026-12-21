@@ -324,6 +324,7 @@ mod tests {
             .create(json!({"x":0,"y":0}), "image", json!([137, 80, 78, 71, 13, 10, 26, 10]))
             .unwrap();
         s.trash(img["id"].as_str().unwrap(), false).unwrap();
+        write(&dir.join("settings.json"), &json!({"autoUpdate":false})).unwrap();
         let saved = s.load(None).unwrap();
         let date = day.parse::<chrono::NaiveDate>().unwrap();
         let next = (date + chrono::Duration::days(3)).to_string();
@@ -346,7 +347,9 @@ mod tests {
         assert_eq!(s.item(id).unwrap()["x"].as_f64(), Some(45.));
         assert_eq!(s.items()[0]["x"], 123);
         assert!(s.undo_roll().is_err());
+        write(&dir.join("settings.json"), &json!({"autoUpdate":true})).unwrap();
         s.restore_zip(&day).unwrap();
+        assert_eq!(super::super::settings::current(&s)["autoUpdate"], false);
         assert_eq!(s.load(None).unwrap(), saved);
         assert!(dir.join("백업").join(format!("{next}-복원전.zip")).exists());
         let zip = fs::File::open(dir.join("백업").join(format!("{day}.zip"))).unwrap();

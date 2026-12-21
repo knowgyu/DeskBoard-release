@@ -1,6 +1,79 @@
-import { api, type Prefs } from "../ipc";
+import { useEffect, useState } from "react";
+import { flushAll } from "./flush";
+import { api, type Prefs, type UpdateStatus } from "../ipc";
 import { hh } from "./Schedule";
-export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
+
+export function useUpdates() {
+  const [status, setStatus] = useState<UpdateStatus>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const off = api.on<UpdateStatus>("update_status", setStatus);
+    off.then(() => api.update()).then(setStatus).catch((e) => setError(String(e)));
+    return () => { void off.then((stop) => stop()); };
+  }, []);
+  async function check() {
+    setError("");
+    try {
+      await api.update(true);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  return { status, check, error };
+}
+
+function UpdateControls({ updates }: { updates: ReturnType<typeof useUpdates> }) {
+  const { status, check, error } = updates;
+  const [confirm, setConfirm] = useState<string>();
+  const [failure, setFailure] = useState("");
+  const [installing, setInstalling] = useState(false);
+  async function install() {
+    if (!confirm || confirm !== status?.ready) return;
+    setInstalling(true);
+    try {
+      if (!(await flushAll())) throw new Error("저장하지 못한 설정이 있어요.");
+      await api.installUpdate(confirm);
+    } catch (e) {
+      setFailure(String(e));
+      setInstalling(false);
+      setConfirm(undefined);
+    }
+  }
+  const message = failure || error || status?.message;
+  return (
+    <>
+      <div className="row">
+        <span>DeskBoard {status?.version}</span>
+        <button disabled={status?.busy || installing}
+          onClick={() => { setFailure(""); setConfirm(undefined); void check(); }}>
+          {status?.busy ? "업데이트 확인 중…" : "지금 확인"}
+        </button>
+      </div>
+      {message && <small role="status">{message}</small>}
+      {status?.ready && (
+        confirm === status.ready ? (
+          <div className="confirm">
+            메모 편집을 마쳤나요? DeskBoard를 종료하고 {status.ready} 설치 후 다시 열어요.
+            <div className="row">
+              <button disabled={installing} onClick={() => setConfirm(undefined)}>나중에</button>
+              <button disabled={installing || status.busy} onClick={install}>설치하고 다시 시작</button>
+            </div>
+          </div>
+        ) : (
+          <button disabled={status.busy} onClick={() => setConfirm(status.ready ?? undefined)}>
+            새 버전 {status.ready} 설치
+          </button>
+        )
+      )}
+    </>
+  );
+}
+
+export function Preferences({ p, set, updates }: {
+  p: Prefs;
+  set: (v: Prefs) => void;
+  updates: ReturnType<typeof useUpdates>;
+}) {
   function change(patch: Partial<Prefs>) {
     api.prefs(patch).then(set);
   }
@@ -14,6 +87,13 @@ export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
           onChange={(e) => change({ startup: e.target.checked })}
         />
       </label>
+      <label className="row">
+        업데이트 자동 확인
+        <input type="checkbox" checked={p.autoUpdate !== false}
+          onChange={(e) => change({ autoUpdate: e.target.checked })} />
+      </label>
+      <small>오전 8시부터 오후 6시까지 2시간마다 GitHub에서 새 버전을 확인하고 받아 둡니다. 설치는 직접 선택합니다.</small>
+      <UpdateControls updates={updates} />
       <label className="row">
         하루 경계 시각
         <input

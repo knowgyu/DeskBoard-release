@@ -15,7 +15,14 @@ export type Answer = {
   reason?: string;
   sources?: { id: string; day: string; title: string }[];
 };
+export type UpdateStatus = {
+  version: string;
+  ready: string | null;
+  busy: boolean;
+  message: string;
+};
 export type Prefs = {
+  autoUpdate?: boolean;
   root: string;
   boundary: number;
   idle: number;
@@ -107,6 +114,8 @@ export const api = {
   ask: (question: string) => invoke<Answer>("ai_ask", { question }),
   splitApply: (id: string, op: "apply" | "undo") =>
     invoke<string[]>("ai_split_apply", { id, op }),
+  update: (manual = false) => invoke<UpdateStatus>("update_status", { manual }),
+  installUpdate: (expected: string) => invoke<void>("install_update", { expected }),
   prefs: (value?: Partial<Prefs>) => invoke<Prefs>("preferences", { value }),
   folder: () => invoke<Prefs>("change_folder"),
   tray: (op: string) =>

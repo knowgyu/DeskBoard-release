@@ -68,6 +68,7 @@ pub fn start(app: AppHandle) {
                 .earliest()
                 .map_or(Local::now().timestamp() + 86400, |t| t.timestamp());
             if idle <= std::time::Instant::now() {
+                let _ = super::update::check(&app, false);
                 super::alarm::check_idle(&app, &s);
                 idle = std::time::Instant::now() + std::time::Duration::from_secs(30)
             }

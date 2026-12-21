@@ -15,3 +15,5 @@ pub mod alarm;
 pub mod morning;
 
 pub mod settings;
+mod net;
+pub mod update;

@@ -125,7 +125,7 @@ type Patch = { id: string } & Partial<Layout>;
 import { Schedule, dropTime, titleOf } from "./Schedule";
 import { Idle } from "./Idle";
 import { nextActions, type Offer } from "../memo/plan";
-import { Preferences } from "./Preferences";
+import { Preferences, useUpdates } from "./Preferences";
 import { Morning, freeSlot } from "./Morning";
 import type { Prefs } from "../ipc";
 /** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
@@ -167,6 +167,7 @@ export function fit(memos: { x: number; y: number; w: number; h: number | null; 
   };
 }
 export function Board() {
+  const updates = useUpdates();
   const [prefs, preferences] = useState<Prefs>();
   useEffect(() => {
     api.prefs().then(preferences);
@@ -554,6 +555,9 @@ export function Board() {
     clearTimeout(sayTimer.current);
     sayTimer.current = window.setTimeout(() => setSaid(""), 1600);
   }
+  useEffect(() => {
+    if (updates.status?.ready) say("새 버전 " + updates.status.ready + " · 설정에서 설치할 수 있어요");
+  }, [updates.status?.ready]);
   /** Space를 누르고 있는 동안은 빈 곳 끌기가 늘 판 이동이다. */
   const space = useRef(false);
   useEffect(() => {
@@ -1488,7 +1492,8 @@ export function Board() {
             <Sparkles />
           </button>
         )}
-        <button aria-label="설정" onClick={() => (settings && !leaving ? closeSettings() : configure(true))}>
+        <button aria-label="설정" className={updates.status?.ready ? "update-ready" : ""}
+          title={updates.status?.ready ? "새 버전 " + updates.status.ready + " 설치 가능" : "설정"} onClick={() => (settings && !leaving ? closeSettings() : configure(true))}>
           <Settings />
         </button>
       </Title>
@@ -1589,7 +1594,7 @@ export function Board() {
       {settings && (
         <section className={"panel settings ui-body" + (leaving ? " closing" : "")}>
           <b>설정</b>
-          {prefs && <Preferences p={prefs} set={preferences} />}
+          {prefs && <Preferences p={prefs} set={preferences} updates={updates} />}
           <AiPrefs />
           {cal.backups.length > 0 && <b className="ui-label">백업에서 되돌리기</b>}
           {restoring ? (

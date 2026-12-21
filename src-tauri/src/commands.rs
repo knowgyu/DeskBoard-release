@@ -262,7 +262,10 @@ pub async fn archive_action(
         match op.as_str() {
             "undo" => return s.undo_roll(),
             "bring" => return s.bring(&day, Some(&id.ok_or(ERR)?)),
-            "restore" => s.restore_zip(&day)?,
+            "restore" => {
+                s.restore_zip(&day)?;
+                crate::host::settings::sync_preferences(&app, &s);
+            }
             _ => return Err(ERR.into()),
         }
         s.items()
