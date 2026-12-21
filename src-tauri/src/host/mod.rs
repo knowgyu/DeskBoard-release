@@ -14,6 +14,7 @@ pub mod ai;
 pub mod alarm;
 pub mod morning;
 
+pub mod slides;
 pub mod settings;
 mod net;
 pub mod update;

@@ -47,6 +47,8 @@ fn main() {
             search_all,
             archive_action,
             bodies,
+            host::slides::paste_slide,
+            host::slides::copy_slide,
             create_memo,
             save_memo,
             update_layout,

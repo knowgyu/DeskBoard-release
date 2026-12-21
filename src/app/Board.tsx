@@ -923,13 +923,20 @@ export function Board() {
         });
         return;
       }
-      // Ctrl+C: 이미지 메모 하나면 이미지를, 아니면 고른 메모의 글을 클립보드로.
+      // Ctrl+C: 슬라이드 메모 하나면 슬라이드(+그림), 이미지 메모 하나면 이미지, 아니면 고른 메모의 글.
       if (e.ctrlKey && k === "c" && selected.length && !getSelection()?.toString()) {
         e.preventDefault();
         const ms = day!.memos.filter((m) => selected.includes(m.id));
+        if (ms.length === 1 && ms[0].slide) {
+          api.copySlide(ms[0].id, past ? day!.day : undefined).then(
+            () => say("슬라이드를 복사했어요 · PowerPoint에 붙여 넣으면 편집할 수 있어요"),
+            (e) => say(String(e)),
+          );
+          return;
+        }
         const url = ms.length === 1 ? imageOf(ms[0]) : undefined;
         (url
-          ? api.image(ms[0].id, url).then(copyImage)
+          ? api.image(ms[0].id, url, past ? day!.day : undefined).then(copyImage)
           : navigator.clipboard.writeText(textOfMemos(ms))
         ).then(
           () => say(url ? "이미지를 복사했어요" : "글을 복사했어요"),
@@ -960,6 +967,7 @@ export function Board() {
       if ((e.key === "Enter" || e.key === "F2") && selected.length === 1) {
         e.preventDefault();
         if (!writable(selected).length) return lockedNotice();
+        if (day!.memos.find((m) => m.id === selected[0])?.slide) return;
         edit({ id: selected[0], start: performance.now() });
         return;
       }
@@ -1006,9 +1014,23 @@ export function Board() {
         f.type.startsWith("image/"),
       );
       const t = data.getData("text/plain");
-      if (!t && !image) return;
       e.preventDefault();
       const a = point(pointer.current.x, pointer.current.y);
+      // FR-73: PowerPoint 슬라이드면 원본까지 보관한다. 클립보드는 이 붙여넣기 때만 읽는다.
+      try {
+        const slide = await api.pasteSlide(a);
+        if (slide) {
+          markTouched();
+          set((d) => d && { ...d, memos: [...d.memos, slide] });
+          select([slide.id]);
+          say(`PowerPoint 슬라이드 ${slide.slides ?? 1}장을 보관했어요`);
+          return;
+        }
+      } catch (err) {
+        say(String(err));
+        return;
+      }
+      if (!t && !image) return;
       await create(
         a,
         pasteKind(t, !!image),

@@ -34,7 +34,10 @@ pub fn write(path: &Path, v: &V) -> Result<()> {
     atomic(path, v.to_string().as_bytes())
 }
 pub(super) fn hash(md: &str) -> String {
-    format!("sha256:{:x}", Sha256::digest(md.as_bytes()))
+    hash_bytes(md.as_bytes())
+}
+pub(super) fn hash_bytes(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
 }
 pub struct Store {
     pub root: PathBuf,
@@ -252,6 +255,10 @@ impl Store {
         self.create_from(at, kind, payload, None)
     }
     pub fn create_from(&mut self, at: V, kind: &str, payload: V, source: Option<&str>) -> Result<V> {
+        self.insert(at, kind, payload, source, None)
+    }
+    /// `slide`: preview PNG, PowerPoint clipboard package and its slide count (FR-73).
+    pub(super) fn insert(&mut self, at: V, kind: &str, payload: V, source: Option<&str>, slide: Option<(Vec<u8>, Vec<u8>, usize)>) -> Result<V> {
         let id = format!("m_{}", Ulid::new());
         let mut m = json!({"id":id,"home":self.day,"x":at["x"].as_f64().ok_or(ERR)?,"y":at["y"].as_f64().ok_or(ERR)?,"w":240,"h":null,"z":self.items().iter().filter_map(|m| m["z"].as_f64()).fold(0.0, f64::max) as i64 + 1,"color":"white","pinned":false,"locked":false,"carried":false,"kind":kind,"torn":null,"alarm":null});
         if let Some(source) = source {
@@ -263,7 +270,15 @@ impl Store {
         }
         let mut text = payload.as_str().unwrap_or("").to_owned();
         let mut data = None;
-        if kind == "file" {
+        if let Some((png, package, count)) = slide {
+            // Next to the preview: images are left out of daily backups and kept on restore (FR-62).
+            let path = self.dir(&self.day).join("images").join(format!("{id}.pptclip"));
+            atomic(&path, &package)?;
+            m["slide"] = json!(hash_bytes(&package));
+            m["slides"] = json!(count);
+            m["w"] = json!(360);
+            data = Some(png);
+        } else if kind == "file" {
             let path = PathBuf::from(&text);
             let meta = path.metadata().map_err(|_| "파일을 찾을 수 없음")?;
             if !path.is_absolute() || !meta.is_file() {

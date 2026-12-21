@@ -37,6 +37,9 @@ export type Layout = Point & {
   torn: null | (Point & { monitor: string; collapsed: boolean });
   asked?: string[];
   pasted?: boolean;
+  /** FR-73: PowerPoint 슬라이드 원본(`<id>.pptclip`)의 해시와 장수. */
+  slide?: string;
+  slides?: number;
   alarm: null | { at: string; fired: boolean };
   /** 묶음 id(판의 groups). */
   group?: string | null;

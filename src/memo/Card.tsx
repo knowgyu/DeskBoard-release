@@ -4,6 +4,7 @@ import { colors, type Layout } from "../model";
 import { FileText, FileSpreadsheet } from "lucide-react";
 import type { Memo } from "../model";
 import { api } from "../ipc";
+import { copyImage, imageOf } from "../app/clip";
 import { Blocks, Link, markdown, toggle } from "./render";
 import { modes, type Mode } from "../board/align";
 import { Entry } from "../editor/Entry";
@@ -178,6 +179,7 @@ export function Card({
         if (past) return;
         if ((e.target as Element).closest("label,button,.edit")) return;
         if (m.file) api.open(m.id).catch(() => miss(true));
+        else if (m.slide) return;
         else if (m.editLock) blocked();
         else edit?.();
       }}
@@ -295,6 +297,10 @@ export function Card({
       )}
       {menu && (
         <div className="menu ui-label" onClick={() => toggleMenu(false)}>
+          {m.slide && <button onClick={() => {
+            const url = imageOf(m);
+            if (url) api.image(m.id, url, past).then(copyImage).catch(() => window.alert("이미지를 복사할 수 없어요."));
+          }}>이미지로 복사</button>}
           <button aria-label="편집 잠금" aria-pressed={!!m.editLock} onClick={() => patch({ editLock: !m.editLock })}>
             {m.editLock ? "편집 잠금 풀기" : "편집 잠금"}
           </button>
@@ -347,6 +353,7 @@ export function Card({
           />
         ))}
       <div className="memo-body">
+        {m.slide && <small className="memo-meta slide-label" title="Ctrl+C로 복사하면 PowerPoint에서 편집할 수 있어요">PowerPoint · 슬라이드 {m.slides ?? 1}장</small>}
         {m.kind === "link" && !start ? (
           <Link href={m.url!}>{m.url}</Link>
         ) : m.file ? (

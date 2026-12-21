@@ -201,6 +201,11 @@ article {
 .memo-body img {
   max-width: 100%;
 }
+.memo-body .slide-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--memo-meta);
+}
 .memo-body blockquote {
   border-left: 2px solid currentColor;
   margin: 0;

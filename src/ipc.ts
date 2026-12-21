@@ -175,6 +175,8 @@ export const api = {
   image: (id: string, url: string, day?: string) =>
     invoke<string>("image", { id, url, day }),
   day: (day?: string) => invoke<Day>("load_day", { day }),
+  pasteSlide: (at: Point) => invoke<Memo | null>("paste_slide", { at }),
+  copySlide: (id: string, day?: string) => invoke<void>("copy_slide", { id, day }),
   note: () => invoke<Memo>("load_day"),
   create: (at: Point, kind = "text", payload: unknown = "", source?: string) =>
     invoke<Memo>("create_memo", { at, kind, payload, source }),
