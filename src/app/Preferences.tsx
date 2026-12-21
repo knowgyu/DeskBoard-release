@@ -2,7 +2,7 @@ import { api, type Prefs } from "../ipc";
 import { hh } from "./Schedule";
 export function Preferences({ p, set }: { p: Prefs; set: (v: Prefs) => void }) {
   function change(patch: Partial<Prefs>) {
-    api.prefs({ ...p, ...patch }).then(set);
+    api.prefs(patch).then(set);
   }
   return (
     <>

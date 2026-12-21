@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { duration } from "./motion";
 import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Memo, Slot } from "../model";
@@ -84,9 +85,23 @@ export function Schedule({
     const saved = localStorage.getItem("open:schedule");
     return saved ? saved === "1" : innerWidth >= 720;
   });
+  // 접을 때는 머리줄만 남을 때까지 본문을 걷은 뒤 접힌 모양으로 바꾼다(#12).
+  const [closing, setClosing] = useState(false);
+  const fold = useRef<number>();
   const toggle = (on: boolean) => {
     localStorage.setItem("open:schedule", on ? "1" : "0");
-    setOpen(on);
+    clearTimeout(fold.current);
+    const ms = duration();
+    if (on || !ms) {
+      setClosing(false);
+      setOpen(on);
+      return;
+    }
+    setClosing(true);
+    fold.current = window.setTimeout(() => {
+      setClosing(false);
+      setOpen(false);
+    }, ms);
   };
   const [tomorrow, tab] = useState(false);
   const [slots, set] = useState<Slot[]>([]);
@@ -108,9 +123,19 @@ export function Schedule({
   const d = date.toISOString().slice(0, 10);
   const lo = start * 60,
     hi = end * 60;
+  // 화면에서 바꾼 뒤에 출발한 다시 읽기만 받아들인다. 알림 처리(slots_changed) 뒤의 읽기가
+  // 빈 일정 지우기보다 늦게 도착하면 지운 일정이 되살아나고, 다음 저장 때 파일에도 다시 쓰였다(#7).
+  const edits = useRef(0);
+  const missed = useRef(false);
   function save(rows: Slot[]) {
     set(rows);
-    api.slots(d, rows);
+    const n = ++edits.current;
+    api.slots(d, rows).then(() => {
+      if (missed.current && n === edits.current) {
+        missed.current = false;
+        window.dispatchEvent(new Event("deskboard:slots"));
+      }
+    });
   }
   function change(id: string, patch: Partial<Slot>, write = true) {
     const rows = slots.map((b) => (b.id === id ? { ...b, ...patch } : b));
@@ -135,10 +160,14 @@ export function Schedule({
   }
   useEffect(() => {
     let active = true;
-    const load = () =>
-      api.slots(d).then((v) => {
-        if (active) set(v);
+    const load = () => {
+      const n = edits.current;
+      return api.slots(d).then((v) => {
+        if (!active) return;
+        if (n !== edits.current) missed.current = true;
+        else set(v);
       });
+    };
     load();
     const off = api.on("slots_changed", load);
     window.addEventListener("deskboard:slots", load);
@@ -225,7 +254,7 @@ export function Schedule({
         .sort((a, b) => minutes(a.start) - minutes(b.start))[0];
   return (
     <aside
-      className={"panel schedule ui-small " + (open ? "" : "mini")}
+      className={"panel schedule ui-small " + (open ? "" : "mini") + (closing ? " closing" : "")}
       style={
         open
           ? ({ width: width.width, "--row": row + "px" } as React.CSSProperties)
@@ -260,9 +289,22 @@ export function Schedule({
         </button>
       )}
       {open && (
-        <div className="hours" onPointerDown={sweep}>
+        // 누르면 칸 묶음 전체가 포인터를 잡으므로(끌기), 더블클릭도 묶음에 온다. 그래서 여기서 칸을 고른다(#5).
+        <div
+          className="hours"
+          onPointerDown={sweep}
+          onDoubleClick={(e) => {
+            const t = e.target as Element;
+            if (t.closest(".slot")) return;
+            const top = e.currentTarget.getBoundingClientRect().top;
+            const i = t.classList.contains("tick")
+              ? [...e.currentTarget.querySelectorAll(".tick")].indexOf(t)
+              : Math.floor((e.clientY - top) / row);
+            if (i >= 0 && i < (hi - lo) / 30) add(i);
+          }}
+        >
           {Array.from({ length: (hi - lo) / 30 }, (_, i) => (
-            <div key={i} className="tick" onDoubleClick={() => add(i)}>
+            <div key={i} className="tick">
               {i % 2 ? "" : hh(lo + i * 30)}
             </div>
           ))}
@@ -312,7 +354,8 @@ export function Schedule({
                       else save(slots);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
+                      // Esc도 편집을 끝낸다. 제목이 없으면 일정이 사라진다(#7).
+                      if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
                     }}
                     onChange={(e) => change(b.id, { title: e.target.value })}
                   />

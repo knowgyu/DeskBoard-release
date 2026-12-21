@@ -8,7 +8,8 @@ export type Calendar = {
   undo: boolean;
   backups: string[];
 };
-export type Hit = { day: string; id: string; text: string };
+/** at: text 안에서 찾은 말의 글자 위치 [시작, 끝). 같으면 표시할 곳이 없다(#10). */
+export type Hit = { day: string; id: string; text: string; at?: [number, number] };
 export type Answer = {
   answer: string | null;
   reason?: string;
@@ -104,7 +105,7 @@ export const api = {
   ask: (question: string) => invoke<Answer>("ai_ask", { question }),
   splitApply: (id: string, op: "apply" | "undo") =>
     invoke<string[]>("ai_split_apply", { id, op }),
-  prefs: (value?: Prefs) => invoke<Prefs>("preferences", { value }),
+  prefs: (value?: Partial<Prefs>) => invoke<Prefs>("preferences", { value }),
   folder: () => invoke<Prefs>("change_folder"),
   tray: (op: string) =>
     invoke<void>("tray_action", {

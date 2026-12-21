@@ -29,7 +29,7 @@ pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
 pub fn current(s: &Store) -> V {
     let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true,"aiBlock":[]});
     if let Ok(saved) = read(s.root.join("settings.json")) {
-        for k in ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning", "aiBlock"] {
+        for k in KEYS {
             if !saved[k].is_null() {
                 v[k] = saved[k].clone()
             }
@@ -72,10 +72,17 @@ pub fn startup(active: bool) -> Result<()> {
     }
     Ok(())
 }
-#[tauri::command]
-pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) -> Result<V> {
-    let s = db.lock().map_err(|_| ERR)?;
-    if let Some(mut v) = value {
+const KEYS: [&str; 10] = ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning", "aiBlock"];
+/// 바뀐 항목만 최신 설정 위에 얹고, 합친 결과 전체를 검사한다.
+/// 설정 화면의 여러 부분이 각자 예전 사본을 들고 있어도 서로의 값을 되돌리지 않는다(#2).
+fn merge(mut v: V, patch: &V) -> Result<V> {
+    for k in KEYS {
+        if let Some(x) = patch.get(k) {
+            v[k] = x.clone()
+        }
+    }
+    v.as_object_mut().ok_or(ERR)?.retain(|k, _| KEYS.contains(&k.as_str()));
+    {
         let n = |k: &str| v[k].as_u64().unwrap_or(u64::MAX);
         if n("boundary") >= 1440
             || n("idle") > 1440
@@ -86,14 +93,23 @@ pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) ->
             || !(v["hints"].is_null() || v["hints"].is_boolean())
             || !(v["morning"].is_null() || v["morning"].is_boolean())
             || !valid_words(&v["aiBlock"])
+            || !v["startup"].is_boolean()
         {
             return Err(ERR.into());
         }
+    }
+    Ok(v)
+}
+#[tauri::command]
+pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) -> Result<V> {
+    let s = db.lock().map_err(|_| ERR)?;
+    if let Some(patch) = value {
+        let before = current(&s);
+        let v = merge(before.clone(), &patch)?;
         let on = v["startup"].as_bool().ok_or(ERR)?;
-        if app.state::<Probe>().0.is_none() && current(&s)["startup"] != on {
+        if app.state::<Probe>().0.is_none() && before["startup"] != on {
             startup(on)?
         }
-        v.as_object_mut().ok_or(ERR)?.remove("root");
         write(&s.root.join("settings.json"), &v)?;
         super::clock::wake(false);
         let _ = app.emit("preferences", current(&s));
@@ -161,6 +177,7 @@ fn relocate(s: &mut Store, to: &Path, config: &Path) -> Result<()> {
         "settings.json",
         "ai.json",
         ".deskboard/index.sqlite",
+        ".deskboard/search.sqlite",
         ".deskboard/state.json",
         ".deskboard/window.json",
     ] {
@@ -199,4 +216,32 @@ fn FR60_move_and_reject_overlap() {
     assert_eq!(s.load(None).unwrap()["memos"][0]["id"], id);
     assert!(!temp.join("src/days").exists());
     fs::remove_dir_all(temp).unwrap();
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+    fn base() -> V {
+        json!({"boundary":240,"idle":10,"start":7,"end":19,"startup":true,"theme":"dark","drag":"pan","hints":true,"morning":false,"aiBlock":[],"root":"x"})
+    }
+    #[test]
+    fn FR64_partial_save_keeps_other_settings() {
+        let v = merge(base(), &json!({"aiBlock":["corp-vault"]})).unwrap();
+        assert_eq!(v["idle"], 10);
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["morning"], false);
+        assert_eq!(v["aiBlock"], json!(["corp-vault"]));
+        assert!(v.get("root").is_none());
+        let v = merge(v, &json!({"idle":0})).unwrap();
+        assert_eq!(v["aiBlock"], json!(["corp-vault"]));
+        assert_eq!(v["idle"], 0);
+    }
+    #[test]
+    fn FR64_partial_save_validates_result() {
+        assert!(merge(base(), &json!({"start":20})).is_err());
+        assert!(merge(base(), &json!({"aiBlock":["x"]})).is_err());
+        assert!(merge(base(), &json!({"theme":"blue"})).is_err());
+        assert!(merge(base(), &json!({"unknown":1})).unwrap().get("unknown").is_none());
+    }
 }

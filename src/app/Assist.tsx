@@ -1,6 +1,7 @@
 // AI on the board (FR-53~57): settings, the morning suggestion band, and the split panel.
 // AI only proposes. Nothing changes until the user presses 받기, and every 받기 can be undone.
 import type { Step } from "./undo";
+import { useFlush } from "./flush";
 import { useEffect, useState, type MutableRefObject } from "react";
 import {
   CalendarClock,
@@ -347,32 +348,38 @@ const choices: [AiKind, string][] = [
 ];
 // FR-64: 사내 토큰 접두사·서버 이름처럼 규칙이 모르는 비밀. 한 줄에 하나, 대소문자 무시.
 function BlockWords() {
-  const [prefs, setPrefs] = useState<Prefs>();
+  const [saved, setSaved] = useState<string[]>();
   const [text, setText] = useState("");
   const [note, say] = useState("");
+  const flush = useFlush();
   useEffect(() => {
     api.prefs().then((p) => {
-      setPrefs(p);
+      setSaved(p.aiBlock ?? []);
       setText((p.aiBlock ?? []).join("\n"));
     });
   }, []);
-  if (!prefs) return null;
+  // 저장한 것으로 보이기 전에 실제로 저장됐는지 확인한다. 실패하면 false.
   async function save() {
+    if (!saved) return true;
     const words = [...new Set(text.split("\n").map((w) => w.trim()).filter(Boolean))];
     if (words.some((w) => w.length < 2 || w.length > 60) || words.length > 50) {
-      say("한 줄에 2~60자, 50줄까지 넣을 수 있어요");
-      return;
+      say("저장하지 않았어요. 한 줄에 2~60자, 50줄까지 넣을 수 있어요");
+      return false;
     }
-    if (words.join("\n") === (prefs!.aiBlock ?? []).join("\n")) return;
+    if (words.join("\n") === saved.join("\n")) return true;
     try {
-      const next = await api.prefs({ ...prefs!, aiBlock: words });
-      setPrefs(next);
+      const next = await api.prefs({ aiBlock: words });
+      setSaved(next.aiBlock ?? []);
       setText((next.aiBlock ?? []).join("\n"));
       say(words.length ? "저장했어요. 이 글자가 든 메모는 AI에 보내지 않아요" : "저장했어요");
+      return true;
     } catch (e) {
-      say(String(e));
+      say("저장하지 않았어요. " + String(e));
+      return false;
     }
   }
+  flush.current = save;
+  if (!saved) return null;
   return (
     <label className="col">
       이 글자가 들어간 메모는 AI에 보내지 않기
@@ -396,12 +403,23 @@ export function AiPrefs() {
   const [testing, test] = useState(false);
   const [result, setResult] = useState("");
   const [detail, setDetail] = useState<AiConfig["detail"]>();
+  const flush = useFlush();
   useEffect(() => {
     api.ai().then((c) => {
       setCfg(c);
       setDraft(c);
     });
   }, []);
+  // 주소·모델·예약 시각·키는 칸을 떠날 때 저장한다. 패널을 바로 닫아도 여기서 저장한다.
+  flush.current = async () =>
+    !cfg || !draft
+      ? true
+      : key ||
+          draft.url !== cfg.url ||
+          draft.model !== cfg.model ||
+          (draft.tidyMinute ?? 480) !== (cfg.tidyMinute ?? 480)
+        ? save(draft, key || undefined)
+        : true;
   if (!cfg || !draft) return null;
   async function save(next: AiConfig, k?: string) {
     setResult("");
@@ -410,8 +428,10 @@ export function AiPrefs() {
       setCfg(c);
       setDraft(c);
       setKey("");
+      return true;
     } catch (e) {
       setResult(String(e));
+      return false;
     }
   }
   async function check() {

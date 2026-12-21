@@ -2,38 +2,49 @@ use super::store::{read, Result, Store, ERR};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
 use std::fs;
+use crate::core::snippet::{links, plain, window};
+/// Q59: `body`는 Markdown 기호를 뺀 보이는 글, `links`는 링크 주소. 둘 다 찾는다.
 fn schema(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, day UNINDEXED, body, tokenize='trigram');")
+    c.execute_batch("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, day UNINDEXED, body, links, tokenize='trigram');")
 }
-fn insert(c: &Connection, id: &str, d: &str, text: &str) -> rusqlite::Result<()> {
+fn insert(c: &Connection, id: &str, d: &str, md: &str) -> rusqlite::Result<()> {
     c.execute(
-        "INSERT INTO notes(id,day,body) VALUES(?,?,?)",
-        params![id, d, text],
+        "INSERT INTO notes(id,day,body,links) VALUES(?,?,?,?)",
+        params![id, d, plain(md), links(md)],
     )?;
     Ok(())
 }
+/// 결과마다 찾은 자리 앞뒤 한 줄(`text`)과 그 안의 찾은 말 위치(`at`, 글자 단위)를 준다(#10).
 fn query(c: &Connection, q: &str) -> rusqlite::Result<Vec<V>> {
     let (sql, arg) = if q.chars().count() < 3 {
-        ("SELECT id,day,substr(body,1,80) FROM notes WHERE instr(lower(body),lower(?))>0 ORDER BY day DESC",q.to_string())
+        ("SELECT id,day,body FROM notes WHERE instr(lower(body),lower(?1))>0 OR instr(lower(links),lower(?1))>0 ORDER BY day DESC",q.to_string())
     } else {
         (
-            "SELECT id,day,substr(body,1,80) FROM notes WHERE notes MATCH ? ORDER BY day DESC",
+            "SELECT id,day,body FROM notes WHERE notes MATCH ? ORDER BY day DESC",
             format!("\"{}\"", q.replace('"', "\"\"")),
         )
     };
     let mut s = c.prepare(sql)?;
-    let rows=s.query_map([arg],|row|Ok(json!({"id":row.get::<_,String>(0)?,"day":row.get::<_,String>(1)?,"text":row.get::<_,String>(2)?})))?;
+    let rows = s.query_map([arg], |row| {
+        let cut = window(&row.get::<_, String>(2)?, q);
+        Ok(json!({"id":row.get::<_,String>(0)?,"day":row.get::<_,String>(1)?,"text":cut.text,"at":[cut.start,cut.end]}))
+    })?;
     rows.collect()
 }
+/// 색인 모양이 바뀌어(Q59) 파일 이름도 바꿨다. 예전 `index.sqlite`는 지운다.
 fn path(s: &Store) -> std::path::PathBuf {
-    s.root.join(".deskboard/index.sqlite")
+    s.root.join(".deskboard/search.sqlite")
 }
 pub fn invalidate(s: &Store) {
     let _ = fs::remove_file(path(s));
+    let _ = fs::remove_file(s.root.join(".deskboard/index.sqlite"));
 }
 pub fn maintain(s: &Store, id: Option<&str>) {
     let file = path(s);
     let fresh = !file.exists();
+    if fresh {
+        let _ = fs::remove_file(s.root.join(".deskboard/index.sqlite"));
+    }
     if fresh && (s.items().len() > 1 || s.dates().len() != 1) {
         return;
     }
@@ -64,7 +75,7 @@ pub fn update(s: &Store, id: &str, md: &str) {
     }
     if Connection::open(path(s))
         .and_then(|c| {
-            c.execute("UPDATE notes SET body=? WHERE id=?", params![md, id])?;
+            c.execute("UPDATE notes SET body=?,links=? WHERE id=?", params![plain(md), links(md), id])?;
             Ok(())
         })
         .is_err()
@@ -82,6 +93,7 @@ pub fn search(s: &Store, q: &str) -> Result<Vec<V>> {
         }
         invalidate(s)
     }
+    invalidate(s);
     let mut c = Connection::open(path(s)).map_err(|_| ERR)?;
     let tx = c.transaction().map_err(|_| ERR)?;
     schema(&tx).map_err(|_| ERR)?;
@@ -144,9 +156,47 @@ mod tests {
             let hits = query(&db, q).unwrap();
             assert_eq!(hits.len(), 834);
             assert_eq!(hits[0]["day"], "2026-12-11");
+            assert_eq!(hits[0]["text"], "내일 단가표 확인");
+            assert_eq!(hits[0]["at"], json!([3, 3 + q.chars().count()]));
         }
         println!("FR13_10000 {:?}", t.elapsed());
         assert!(t.elapsed().as_millis() < 500)
+    }
+    /// Q59: 보이는 글로 찾고, 링크 주소로도 찾지만 결과 글에는 주소가 없다.
+    #[test]
+    fn FR13_search_visible_text_and_link_address() {
+        let db = Connection::open_in_memory().unwrap();
+        schema(&db).unwrap();
+        insert(&db, "a", "2026-12-20", "- [ ] **망고주스** 주문\n").unwrap();
+        insert(&db, "b", "2026-12-20", "[사내 포털](https://portal.corp.example/wiki)\n").unwrap();
+        insert(&db, "c", "2026-12-20", "`ssh build01` 접속\n").unwrap();
+        let ids = |q: &str| query(&db, q).unwrap().iter().map(|h| h["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids("망고주스 주문"), ["a"]);
+        assert_eq!(ids("build01 접속"), ["c"]);
+        assert_eq!(ids("사내 포털"), ["b"]);
+        assert_eq!(ids("portal.corp"), ["b"]);
+        assert_eq!(ids("wi"), ["b"]);
+        let hit = &query(&db, "portal.corp").unwrap()[0];
+        assert_eq!(hit["text"], "사내 포털");
+        assert_eq!(hit["at"], json!([0, 0]));
+        assert!(ids("**").is_empty());
+    }
+    /// Q59: 예전 모양의 `index.sqlite`가 남아 있어도 새 색인으로 찾고 예전 파일은 지운다.
+    #[test]
+    fn FR13_old_index_is_replaced() {
+        let dir = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        // 1.5.2가 남긴 색인: 새 버전을 켜기 전부터 있다.
+        fs::create_dir_all(dir.join(".deskboard")).unwrap();
+        let old = dir.join(".deskboard/index.sqlite");
+        let c = Connection::open(&old).unwrap();
+        c.execute_batch("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, day UNINDEXED, body, tokenize='trigram');").unwrap();
+        drop(c);
+        let mut s = Store::open(dir.clone()).unwrap();
+        s.create(json!({"x":0,"y":0}), "text", json!("**망고주스** 주문")).unwrap();
+        let hits = search(&s, "망고주스 주문").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(!old.exists());
+        let _ = fs::remove_dir_all(dir);
     }
 }
 

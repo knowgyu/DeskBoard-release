@@ -99,7 +99,7 @@ export function Archive({
               hits.map((h) => (
                 <button key={h.day + h.id} onClick={() => go(h.day, h.id)}>
                   <b>{h.day}</b>
-                  {h.text.slice(0, 40)}
+                  <Excerpt hit={h} />
                 </button>
               ))
             ) : (
@@ -129,5 +129,18 @@ export function Archive({
         </>
       )}
     </aside>
+  );
+}
+
+/** 찾은 자리 앞뒤 한 줄. 찾은 말은 강조한다(글자 단위 위치라 한글도 그대로 자른다). */
+function Excerpt({ hit }: { hit: Hit }) {
+  const c = [...hit.text];
+  const [a, b] = hit.at ?? [0, 0];
+  return (
+    <span className="excerpt">
+      {c.slice(0, a).join("")}
+      {b > a && <mark>{c.slice(a, b).join("")}</mark>}
+      {c.slice(b).join("")}
+    </span>
   );
 }

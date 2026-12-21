@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { duration } from "./motion";
+import { flushAll } from "./flush";
 import { Minus, Square, Copy, X, Pin, Search, Sparkles, Bell, CalendarClock, ListChecks } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Group, Memo, Point, Block } from "../model";
@@ -330,7 +332,26 @@ export function Board() {
 
   const [day, set] = useState<Day>();
   const past = !!day && day.day !== day.today;
-  const [settings, configure] = useState(false);
+  const [settings, show] = useState(false);
+  // 닫히는 동안(dur-fast) 패널은 흐려지며 클릭을 통과시키고, 끝나면 사라진다(#12).
+  const [leaving, fading] = useState(false);
+  const away = useRef<number>();
+  function configure(on: boolean) {
+    clearTimeout(away.current);
+    const ms = duration("--dur-fast");
+    if (on || !ms) {
+      fading(false);
+      show(on);
+      return;
+    }
+    fading(true);
+    away.current = window.setTimeout(() => {
+      fading(false);
+      show(false);
+    }, ms);
+  }
+  // 닫기 전에 칸에 남은 설정을 저장한다. 저장이 거절되면 이유가 보이도록 열어 둔다(#3, #4).
+  const closeSettings = () => flushAll().then((ok) => ok && configure(false));
   const [restoring, confirmRestore] = useState<string>();
   const [cal, calendar] = useState<Calendar>({
     days: [],
@@ -380,6 +401,26 @@ export function Board() {
     setTimeout(() => select([]), 600);
   }
   const search = useRef<HTMLInputElement>(null);
+  // 720px 이하에서는 찾기 칸이 머리줄에 들어가지 않는다. 돋보기나 단축키로 머리줄 아래에 펼친다(#6).
+  const [finding, showFind] = useState(false);
+  const before = useRef<Element | null>(null);
+  function openFind() {
+    if (!finding) before.current = document.activeElement;
+    showFind(true);
+    // 펼친 칸이 그려진 뒤에 포커스를 줄 수 있다.
+    requestAnimationFrame(() => {
+      search.current?.focus();
+      search.current?.select();
+    });
+  }
+  function closeFind() {
+    if (!finding) return;
+    showFind(false);
+    const b = before.current as HTMLElement | null;
+    before.current = null;
+    if (b?.isConnected && b !== document.body) b.focus();
+    else (document.activeElement as HTMLElement | null)?.blur();
+  }
   const cursor = useRef(0);
   async function go(date?: string, id?: string) {
     edit(undefined);
@@ -551,6 +592,18 @@ export function Board() {
   const z = v.zoom;
   function point(x: number, y: number) {
     return { x: (x - v.x) / z, y: (y - v.y) / z };
+  }
+  /** Ctrl+N·"새 메모" 자리: 화면 가운데. 그 자리에 이미 메모가 있으면 오른쪽 아래로 28px씩 비켜
+   *  이어서 쓴 메모가 앞 메모를 통째로 덮지 않게 한다(#11). 더블클릭 자리는 건드리지 않는다. */
+  function middle() {
+    const p = point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z);
+    const taken = (q: { x: number; y: number }) =>
+      day!.memos.some((m) => !m.torn && Math.abs(m.x - q.x) < 8 && Math.abs(m.y - q.y) < 8);
+    for (let i = 0; i < 8 && taken(p); i++) {
+      p.x += 28;
+      p.y += 28;
+    }
+    return p;
   }
   function view(next: Day["view"], save = true) {
     set((d) => d && { ...d, view: next });
@@ -774,7 +827,7 @@ export function Board() {
     );
     function outside(e: PointerEvent) {
       // 설정이 열려 있으면 판이나 다른 곳을 누를 때 닫는다.
-      if (!(e.target as Element).closest(".settings,[aria-label=설정]")) configure(false);
+      if (!(e.target as Element).closest(".settings,[aria-label=설정]")) closeSettings();
       if (
         !(e.target as Element).closest(
           ".edit,.bn-container,[data-portal],.mantine-Popover-dropdown",
@@ -811,8 +864,7 @@ export function Board() {
         globalSearch(e.shiftKey);
         if (e.shiftKey) expand(true);
         else if (past) go();
-        search.current?.focus();
-        search.current?.select();
+        openFind();
         return;
       }
       if (e.ctrlKey && (e.key === "/" || e.code === "Slash")) {
@@ -824,16 +876,18 @@ export function Board() {
         showKeys(false);
         if (!editing && !query) select([]);
         edit(undefined);
-        configure(false);
+        closeSettings();
         find("");
         globalSearch(false);
+        closeFind();
+        if (document.activeElement === search.current) search.current?.blur();
       }
       if (past) return;
       if (e.ctrlKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         // Ctrl+Shift+N: 체크박스 한 줄로 시작하는 할 일 메모.
         create(
-          point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z),
+          middle(),
           "text",
           undefined,
           e.shiftKey,
@@ -1382,10 +1436,14 @@ export function Board() {
             어제 판 되살리기
           </button>
         )}
-        <label className="search ui-body">
+        <button className="search-toggle" aria-label="찾기 (Ctrl+F)" aria-expanded={finding} onClick={() => (finding ? closeFind() : openFind())}>
+          <Search />
+        </button>
+        <label className={"search ui-body" + (finding ? " open" : "")}>
           <Search />
           <input
             ref={search}
+            onBlur={() => !query && closeFind()}
             placeholder={all ? "모든 날에서 찾기" : "오늘 판에서 찾기"}
             value={query}
             onChange={(e) => find(e.target.value)}
@@ -1430,7 +1488,7 @@ export function Board() {
             <Sparkles />
           </button>
         )}
-        <button aria-label="설정" onClick={() => configure(!settings)}>
+        <button aria-label="설정" onClick={() => (settings && !leaving ? closeSettings() : configure(true))}>
           <Settings />
         </button>
       </Title>
@@ -1470,7 +1528,8 @@ export function Board() {
         />
       )}
       {!past && !splitting && (
-        <div className="band-stack">
+        // 설정을 여는 동안 띠의 펼친 목록은 숨기고, 닫으면 그대로 돌아온다(#8).
+        <div className={"band-stack" + (settings && !leaving ? " quiet" : "")}>
           <Band
             key={day.today}
             opened={ai.opened}
@@ -1528,7 +1587,7 @@ export function Board() {
         hits={all && query ? hits : undefined}
       />
       {settings && (
-        <section className="panel settings ui-body">
+        <section className={"panel settings ui-body" + (leaving ? " closing" : "")}>
           <b>설정</b>
           {prefs && <Preferences p={prefs} set={preferences} />}
           <AiPrefs />
@@ -1701,7 +1760,7 @@ export function Board() {
         <button
           disabled={past}
           onClick={() =>
-            create(point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z))
+            create(middle())
           }
         >
           <Plus />새 메모
