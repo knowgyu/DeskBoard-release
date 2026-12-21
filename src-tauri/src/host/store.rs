@@ -39,6 +39,12 @@ pub(super) fn hash(md: &str) -> String {
 pub(super) fn hash_bytes(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
+/// Bytes a new memo is made from.
+pub(super) enum Attach {
+    Image(Vec<u8>),
+    /// Preview PNG, PowerPoint clipboard package and its slide count (FR-73).
+    Slide(Vec<u8>, Vec<u8>, usize),
+}
 pub struct Store {
     pub root: PathBuf,
     pub day: String,
@@ -109,12 +115,12 @@ impl Store {
         }
         Err(ERR.into())
     }
-    pub fn image(&self, id: &str, url: &str) -> Result<String> {
+    pub fn image(&self, id: &str, url: &str) -> Result<Vec<u8>> {
         let m = self.item(id)?;
         self.image_of(m, id, url)
     }
-    pub fn image_of(&self, m: &V, id: &str, url: &str) -> Result<String> {
-        use base64::{engine::general_purpose::STANDARD, Engine};
+    /// The image file's bytes. The page makes a blob: URL; no base64 data URL on the way out.
+    pub fn image_of(&self, m: &V, id: &str, url: &str) -> Result<Vec<u8>> {
         let name = url
             .strip_prefix("../images/")
             .filter(|n| {
@@ -123,17 +129,11 @@ impl Store {
                         .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
             })
             .ok_or(ERR)?;
-        let ext = match name.rsplit('.').next() {
-            Some("jpg") => "jpeg",
-            Some(s @ ("png" | "gif" | "bmp" | "webp")) => s,
-            _ => return Err(ERR.into()),
-        };
+        if !matches!(name.rsplit('.').next(), Some("jpg" | "png" | "gif" | "bmp" | "webp")) {
+            return Err(ERR.into());
+        }
         let home = m["home"].as_str().filter(|s| valid_day(s)).ok_or(ERR)?;
-        let bytes = fs::read(self.dir(home).join("images").join(name)).map_err(|_| ERR)?;
-        Ok(format!(
-            "data:image/{ext};base64,{}",
-            STANDARD.encode(bytes)
-        ))
+        fs::read(self.dir(home).join("images").join(name)).map_err(|_| ERR.into())
     }
     pub fn open(root: PathBuf) -> Result<Self> {
         if let Ok(entries) = fs::read_dir(root.join("trash")) {
@@ -257,8 +257,11 @@ impl Store {
     pub fn create_from(&mut self, at: V, kind: &str, payload: V, source: Option<&str>) -> Result<V> {
         self.insert(at, kind, payload, source, None)
     }
-    /// `slide`: preview PNG, PowerPoint clipboard package and its slide count (FR-73).
-    pub(super) fn insert(&mut self, at: V, kind: &str, payload: V, source: Option<&str>, slide: Option<(Vec<u8>, Vec<u8>, usize)>) -> Result<V> {
+    /// A pasted image, as raw bytes: no JSON number array on the way in.
+    pub fn create_image(&mut self, at: V, bytes: Vec<u8>) -> Result<V> {
+        self.insert(at, "image", V::Null, None, Some(Attach::Image(bytes)))
+    }
+    pub(super) fn insert(&mut self, at: V, kind: &str, payload: V, source: Option<&str>, attach: Option<Attach>) -> Result<V> {
         let id = format!("m_{}", Ulid::new());
         let mut m = json!({"id":id,"home":self.day,"x":at["x"].as_f64().ok_or(ERR)?,"y":at["y"].as_f64().ok_or(ERR)?,"w":240,"h":null,"z":self.items().iter().filter_map(|m| m["z"].as_f64()).fold(0.0, f64::max) as i64 + 1,"color":"white","pinned":false,"locked":false,"carried":false,"kind":kind,"torn":null,"alarm":null});
         if let Some(source) = source {
@@ -270,7 +273,9 @@ impl Store {
         }
         let mut text = payload.as_str().unwrap_or("").to_owned();
         let mut data = None;
-        if let Some((png, package, count)) = slide {
+        if let Some(Attach::Image(bytes)) = attach {
+            data = Some(bytes);
+        } else if let Some(Attach::Slide(png, package, count)) = attach {
             // Next to the preview: images are left out of daily backups and kept on restore (FR-62).
             let path = self.dir(&self.day).join("images").join(format!("{id}.pptclip"));
             atomic(&path, &package)?;
@@ -298,8 +303,6 @@ impl Store {
                 m["file"] = json!({"path":path,"size":meta.len(),"name":path.file_name().ok_or(ERR)?.to_string_lossy()});
                 text = m["file"]["name"].as_str().unwrap().into()
             }
-        } else if kind == "image" {
-            data = Some(serde_json::from_value(payload).map_err(|_| ERR)?)
         } else if kind == "text" && !text.is_empty() {
             // FR-54: pasted text can get a split suggestion.
             m["pasted"] = json!(true)
@@ -556,12 +559,8 @@ mod tests {
             assert_eq!(a["file"]["name"], name);
         }
         assert_eq!(
-            s.create(
-                at.clone(),
-                "image",
-                json!([137, 80, 78, 71, 13, 10, 26, 10])
-            )
-            .unwrap()["kind"],
+            s.create_image(at.clone(), b"\x89PNG\r\n\x1a\n".to_vec())
+                .unwrap()["kind"],
             "image"
         );
         let img = dir.join("image.png");
@@ -681,10 +680,7 @@ mod tests {
         assert_eq!(new["memos"][0]["md"], "다음");
         assert_eq!(new["memos"][0]["md_changed"], false);
         let url = s.save_image(id, b"GIF89a").unwrap();
-        assert!(s
-            .image(id, &url)
-            .unwrap()
-            .starts_with("data:image/gif;base64,"));
+        assert_eq!(s.image(id, &url).unwrap(), b"GIF89a");
         assert!(s.image(id, "../images/../../secret.png").is_err());
         fs::remove_dir_all(dir).unwrap();
     }

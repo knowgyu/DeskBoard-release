@@ -936,7 +936,7 @@ export function Board() {
         }
         const url = ms.length === 1 ? imageOf(ms[0]) : undefined;
         (url
-          ? api.image(ms[0].id, url, past ? day!.day : undefined).then(copyImage)
+          ? api.imageBlob(ms[0].id, url, past ? day!.day : undefined).then(copyImage)
           : navigator.clipboard.writeText(textOfMemos(ms))
         ).then(
           () => say(url ? "이미지를 복사했어요" : "글을 복사했어요"),
@@ -1026,16 +1026,17 @@ export function Board() {
           say(`PowerPoint 슬라이드 ${slide.slides ?? 1}장을 보관했어요`);
           return;
         }
-      } catch (err) {
-        say(String(err));
+      } catch {
+        // 클립보드를 못 열어 슬라이드인지 모를 때도 브라우저가 준 글·이미지는 그대로 붙인다.
+      }
+      if (image) {
+        markTouched();
+        const m = await api.createImage(a, image);
+        set((d) => d && { ...d, memos: [...d.memos, m] });
         return;
       }
-      if (!t && !image) return;
-      await create(
-        a,
-        pasteKind(t, !!image),
-        image ? Array.from(new Uint8Array(await image.arrayBuffer())) : t,
-      );
+      if (!t) return;
+      await create(a, pasteKind(t), t);
     }
     function wheel(e: WheelEvent) {
       if (

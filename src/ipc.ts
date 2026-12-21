@@ -3,6 +3,11 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Block, Day, Group, Layout, Memo, Point } from "./model";
 let drag = Promise.resolve();
+/** "../images/m_1-1.jpg" → "image/jpeg" */
+export function imageType(url: string) {
+  const ext = url.split(".").pop()?.toLowerCase();
+  return "image/" + (ext === "jpg" ? "jpeg" : ext);
+}
 export type Calendar = {
   days: { day: string; count: number; slots: number; titles?: string[] }[];
   undo: boolean;
@@ -167,13 +172,22 @@ export const api = {
     (drag = drag
       .catch(() => {})
       .then(() => invoke<void>("tear", { id, op, x, y, dx, dy }))),
-  upload: async (id: string, file: File) =>
-    invoke<string>("save_image", {
-      id,
-      bytes: Array.from(new Uint8Array(await file.arrayBuffer())),
+  // 이미지는 바이트 그대로 주고받는다(숫자 배열 JSON·base64를 거치지 않는다).
+  upload: async (id: string, file: Blob) =>
+    invoke<string>("save_image", new Uint8Array(await file.arrayBuffer()), {
+      headers: { "x-id": id },
     }),
-  image: (id: string, url: string, day?: string) =>
-    invoke<string>("image", { id, url, day }),
+  createImage: async (at: Point, file: Blob) =>
+    invoke<Memo>("create_image", new Uint8Array(await file.arrayBuffer()), {
+      headers: { "x-at": JSON.stringify(at) },
+    }),
+  imageBlob: async (id: string, url: string, day?: string) =>
+    new Blob([await invoke<ArrayBuffer>("image", { id, url, day })], {
+      type: imageType(url),
+    }),
+  /** blob: 주소. 다 쓰면 URL.revokeObjectURL로 놓아 준다. */
+  image: async (id: string, url: string, day?: string) =>
+    URL.createObjectURL(await api.imageBlob(id, url, day)),
   day: (day?: string) => invoke<Day>("load_day", { day }),
   pasteSlide: (at: Point) => invoke<Memo | null>("paste_slide", { at }),
   copySlide: (id: string, day?: string) => invoke<void>("copy_slide", { id, day }),

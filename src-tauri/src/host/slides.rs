@@ -1,7 +1,7 @@
 //! FR-73: PowerPoint slides through plain Ctrl+V / Ctrl+C. The clipboard is read only on an
 //! explicit paste. Office's process-local pointer formats are never kept, only the
 //! "Slides Package" (a self-contained OOXML zip) and its PNG preview.
-use super::store::{hash_bytes, read, Result, Store, ERR};
+use super::store::{hash_bytes, read, Attach, Result, Store, ERR};
 use crate::{commands::Db, core::layout::valid_day, core::slide};
 use serde_json::Value;
 use std::{ptr, time::Duration};
@@ -196,7 +196,7 @@ pub async fn paste_slide(window: WebviewWindow, db: Db<'_>, at: Value) -> Result
         return Ok(None);
     }
     let mut s = db.lock().map_err(|_| ERR)?;
-    s.insert(at, "image", Value::Null, None, Some((png, package, n)))
+    s.insert(at, "image", Value::Null, None, Some(Attach::Slide(png, package, n)))
         .map(Some)
 }
 
@@ -297,7 +297,7 @@ mod tests {
                 "image",
                 Value::Null,
                 None,
-                Some((png.clone(), pkg.clone(), 2)),
+                Some(Attach::Slide(png.clone(), pkg.clone(), 2)),
             )
             .unwrap();
         let id = m["id"].as_str().unwrap().to_owned();

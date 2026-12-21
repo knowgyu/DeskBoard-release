@@ -14,11 +14,7 @@ export function imageOf(m: Memo): string | undefined {
 }
 
 /** 이미지를 PNG로 클립보드에 넣는다(클립보드는 PNG만 받는다). */
-export async function copyImage(src: string) {
-  // data: 주소를 직접 푼다(CSP가 fetch로 data:를 읽는 것을 막는다).
-  const [head, body] = src.split(",", 2);
-  const type = head.slice(5).split(";")[0] || "image/png";
-  const blob = new Blob([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], { type });
+export async function copyImage(blob: Blob) {
   let png = blob;
   if (blob.type !== "image/png") {
     const bmp = await createImageBitmap(blob);

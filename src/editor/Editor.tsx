@@ -44,6 +44,7 @@ export default function Editor({
   start: number;
   changed: (m: Memo) => void;
 }) {
+  const blobs = useRef<string[]>([]);
   const editor = useCreateBlockNote({
     dictionary: ko,
     initialContent: draft
@@ -52,9 +53,20 @@ export default function Editor({
         ? (memo.blocks as any)
         : undefined,
     uploadFile: (file) => api.upload(memo.id, file),
-    resolveFileUrl: async (url) =>
-      url.startsWith("../images/") ? api.image(memo.id, url) : "",
+    resolveFileUrl: async (url) => {
+      if (!url.startsWith("../images/")) return "";
+      const src = await api.image(memo.id, url);
+      blobs.current.push(src);
+      return src;
+    },
   });
+  // 편집기가 받아 간 blob: 주소는 편집이 끝나면 놓아 준다.
+  useEffect(
+    () => () => {
+      for (const src of blobs.current) URL.revokeObjectURL(src);
+    },
+    [],
+  );
   const latest = useRef(memo);
   const timer = useRef<number>();
   const dirty = useRef(false);
@@ -162,7 +174,7 @@ export default function Editor({
     if (!url?.startsWith("../images/")) return;
     e.preventDefault();
     e.stopPropagation();
-    void api.image(memo.id, url).then(copyImage);
+    void api.imageBlob(memo.id, url).then(copyImage);
   }
   return (
     <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy}>

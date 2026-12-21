@@ -1,3 +1,4 @@
+import { useImages } from "./images";
 import { useState, useEffect, useRef } from "react";
 import { Pin, Bell, MoreHorizontal, Sparkles } from "lucide-react";
 import { colors, type Layout } from "../model";
@@ -68,24 +69,7 @@ export function Card({
   join,
   leave,
 }: CardProps) {
-  const [images, setImages] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let live = true;
-    function walk(bs: Memo["blocks"]) {
-      for (const b of bs) {
-        const u = b.props?.url;
-        if (b.type === "image" && u?.startsWith("../images/"))
-          api.image(m.id, u, past).then((src) => {
-            if (live) setImages((v) => ({ ...v, [u]: src }));
-          });
-        if (b.children) walk(b.children);
-      }
-    }
-    walk(m.blocks);
-    return () => {
-      live = false;
-    };
-  }, [m.blocks]);
+  const images = useImages(m.id, m.blocks, past);
   const [bell, showBell] = useState(false);
   const [time, setTime] = useState("");
   function alarm(at?: Date) {
@@ -299,7 +283,7 @@ export function Card({
         <div className="menu ui-label" onClick={() => toggleMenu(false)}>
           {m.slide && <button onClick={() => {
             const url = imageOf(m);
-            if (url) api.image(m.id, url, past).then(copyImage).catch(() => window.alert("이미지를 복사할 수 없어요."));
+            if (url) api.imageBlob(m.id, url, past).then(copyImage).catch(() => window.alert("이미지를 복사할 수 없어요."));
           }}>이미지로 복사</button>}
           <button aria-label="편집 잠금" aria-pressed={!!m.editLock} onClick={() => patch({ editLock: !m.editLock })}>
             {m.editLock ? "편집 잠금 풀기" : "편집 잠금"}

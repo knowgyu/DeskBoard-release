@@ -4,7 +4,10 @@ use crate::host::{
 };
 use serde_json::Value as V;
 use std::sync::Mutex;
-use tauri::{Emitter, State, WebviewWindow as Win};
+use tauri::{
+    ipc::{InvokeBody, Request, Response},
+    Emitter, State, WebviewWindow as Win,
+};
 pub type Db<'a> = State<'a, Mutex<Store>>;
 #[tauri::command]
 pub fn load_day(db: Db, day: Option<String>, window: Win) -> Result<V> {
@@ -138,12 +141,39 @@ pub fn control(window: Win, op: String) -> tauri::Result<bool> {
     window.is_always_on_top()
 }
 
-#[tauri::command]
-pub fn save_image(db: Db, id: String, bytes: Vec<u8>) -> Result<String> {
-    db.lock().map_err(|_| ERR)?.save_image(&id, &bytes)
+/// The raw request body: images come in as bytes, not as a JSON number array.
+fn body<'a>(request: &'a Request) -> Result<&'a [u8]> {
+    match request.body() {
+        InvokeBody::Raw(bytes) => Ok(bytes),
+        _ => Err(ERR.into()),
+    }
 }
+fn header<'a>(request: &'a Request, name: &str) -> Result<&'a str> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ERR.into())
+}
+/// Paste of an image: body = image bytes, header `x-at` = JSON position.
 #[tauri::command]
-pub fn image(db: Db, id: String, url: String, day: Option<String>) -> Result<String> {
+pub fn create_image(db: Db, request: Request) -> Result<V> {
+    let at = serde_json::from_str(header(&request, "x-at")?).map_err(|_| ERR)?;
+    let bytes = body(&request)?.to_vec();
+    db.lock().map_err(|_| ERR)?.create_image(at, bytes)
+}
+/// An image dropped into a memo's editor: body = image bytes, header `x-id` = memo id.
+#[tauri::command]
+pub fn save_image(db: Db, request: Request) -> Result<String> {
+    let id = header(&request, "x-id")?;
+    db.lock().map_err(|_| ERR)?.save_image(id, body(&request)?)
+}
+/// The image file's bytes as a binary response (the page turns them into a blob: URL).
+#[tauri::command]
+pub fn image(db: Db, id: String, url: String, day: Option<String>) -> Result<Response> {
+    image_bytes(db, id, url, day).map(Response::new)
+}
+fn image_bytes(db: Db, id: String, url: String, day: Option<String>) -> Result<Vec<u8>> {
     let s = db.lock().map_err(|_| ERR)?;
     if let Some(d) = day.filter(|d| d != &s.day && crate::core::layout::valid_day(d)) {
         let b = crate::host::store::read(s.dir(&d).join("board.json"))?;

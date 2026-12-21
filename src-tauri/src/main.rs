@@ -37,6 +37,7 @@ fn main() {
             open_url,
             start_file_drag,
             host::windows::tear,
+            create_image,
             save_image,
             image,
             load_day,

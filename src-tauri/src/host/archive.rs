@@ -321,7 +321,7 @@ mod tests {
             .unwrap();
         s.patch(vec![json!({"id":b["id"],"pinned":true})]).unwrap();
         let img = s
-            .create(json!({"x":0,"y":0}), "image", json!([137, 80, 78, 71, 13, 10, 26, 10]))
+            .create_image(json!({"x":0,"y":0}), b"\x89PNG\r\n\x1a\n".to_vec())
             .unwrap();
         s.trash(img["id"].as_str().unwrap(), false).unwrap();
         write(&dir.join("settings.json"), &json!({"autoUpdate":false})).unwrap();

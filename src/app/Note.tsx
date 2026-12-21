@@ -5,6 +5,7 @@ import { Pin, Minus, X, Lock, LockOpen } from "lucide-react";
 import { api } from "../ipc";
 import { Blocks, Link, textOf, toggle, markdown } from "../memo/render";
 import { Entry } from "../editor/Entry";
+import { useImages } from "../memo/images";
 import type { Memo } from "../model";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import "../../design/tokens.css";
@@ -12,9 +13,9 @@ import "../styles/note.css";
 import "./theme";
 function Note() {
   const [memo, set] = useState<Memo>();
-  const [images, setImages] = useState<Record<string, string>>({});
   // 꺼낸 메모도 본문을 더블클릭하면 고친다. 창이 포커스를 잃거나 Esc면 끝낸다(#7).
   const [editing, edit] = useState<number>();
+  const images = useImages(memo?.id ?? "", memo?.blocks);
   useEffect(() => {
     if (!editing) return;
     const stop = () => edit(undefined);
@@ -43,16 +44,6 @@ function Note() {
       a.then((f) => f());
     };
   }, []);
-  useEffect(() => {
-    if (!memo) return;
-    for (const b of memo.blocks) {
-      const u = b.props?.url;
-      if (b.type === "image" && u?.startsWith("../images/"))
-        api
-          .image(memo.id, u)
-          .then((src) => setImages((v) => ({ ...v, [u]: src })));
-    }
-  }, [memo]);
   useEffect(() => {
     // Torn-out windows can be resized; keep the new size as the memo's size.
     let t: number | undefined;
