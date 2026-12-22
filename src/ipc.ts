@@ -196,6 +196,8 @@ export const api = {
   image: async (id: string, url: string, day?: string) =>
     URL.createObjectURL(await api.imageBlob(id, url, day)),
   day: (day?: string) => invoke<Day>("load_day", { day }),
+  /** 탐색기에서 복사한 파일들의 경로. Ctrl+V를 눌렀을 때만 읽는다. */
+  clipboardFiles: () => invoke<string[]>("clipboard_files"),
   pasteSlide: (at: Point) => invoke<Memo | null>("paste_slide", { at }),
   copySlide: (id: string, day?: string) => invoke<void>("copy_slide", { id, day }),
   note: () => invoke<Memo>("load_day"),

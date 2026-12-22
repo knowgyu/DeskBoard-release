@@ -118,7 +118,7 @@ async function sync(memos: Memo[]) {
 }
 
 import { snap, snapResize, type Guide } from "../board/snap";
-import { pasteKind } from "../board/paste";
+import { pasteKind, sheetCells, sheetWidth } from "../board/paste";
 import { Home, Plus, Keyboard } from "lucide-react";
 import type { Layout } from "../model";
 type Patch = { id: string } & Partial<Layout>;
@@ -608,14 +608,37 @@ export function Board() {
   /** Ctrl+N·"새 메모" 자리: 화면 가운데. 그 자리에 이미 메모가 있으면 오른쪽 아래로 28px씩 비켜
    *  이어서 쓴 메모가 앞 메모를 통째로 덮지 않게 한다(#11). 더블클릭 자리는 건드리지 않는다. */
   function middle() {
-    const p = point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z);
-    const taken = (q: { x: number; y: number }) =>
-      day!.memos.some((m) => !m.torn && Math.abs(m.x - q.x) < 8 && Math.abs(m.y - q.y) < 8);
-    for (let i = 0; i < 8 && taken(p); i++) {
-      p.x += 28;
-      p.y += 28;
-    }
+    return clear(point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z), 8);
+  }
+  /** 같은 자리에 이미 메모가 있으면 오른쪽 아래로 28px씩 비킨 자리. */
+  function clear(p: Point, tries = 40) {
+    const taken = () =>
+      latest.current?.memos.some((m) => !m.torn && Math.abs(m.x - p.x) < 8 && Math.abs(m.y - p.y) < 8);
+    for (let i = 0; i < tries && taken(); i++) p = { x: p.x + 28, y: p.y + 28 };
     return p;
+  }
+  /** 파일들을 메모로 놓는다(끌어 놓기, 탐색기에서 복사해 붙이기). 놓지 못한 것은 알린다. */
+  async function files(paths: string[], at: Point) {
+    const a = { ...at };
+    let bad = 0;
+    for (const path of paths) {
+      const m = await create(a, "file", path).catch(() => void bad++);
+      if (m) a.x += m.w + 24;
+    }
+    if (bad) say(bad === paths.length ? "넣을 수 없어요 · 폴더나 없는 파일이에요" : `${bad}개는 넣지 못했어요 · 폴더나 없는 파일이에요`);
+    return paths.length - bad;
+  }
+  /** 엑셀에서 복사한 칸들을 표가 있는 글 메모로 만든다. */
+  async function sheet(at: Point, rows: string[][]) {
+    const { BlockNoteEditor } = await import("@blocknote/core");
+    const table = { type: "table", content: { type: "tableContent", headerRows: 1, rows: rows.map((cells) => ({ cells })) } };
+    const ed = BlockNoteEditor.create({ initialContent: [table] as never });
+    const made = await api.create(at, "text", "");
+    const m = await api.save(made, ed.document as Block[], ed.blocksToMarkdownLossy());
+    const w = sheetWidth(rows);
+    await api.layout([{ id: m.id, w }]);
+    markTouched();
+    set((d) => d && { ...d, memos: [...d.memos, { ...m, w }] });
   }
   function view(next: Day["view"], save = true) {
     set((d) => d && { ...d, view: next });
@@ -898,11 +921,7 @@ export function Board() {
   useEffect(() => {
     const p = api.drop(async (paths, at) => {
       if (past) return;
-      const a = point(at.x, at.y);
-      for (const path of paths) {
-        const m = await create(a, "file", path);
-        a.x += m.w + 24;
-      }
+      await files(paths, point(at.x, at.y));
     });
     return () => {
       p.then((off) => off());
@@ -1061,8 +1080,11 @@ export function Board() {
         f.type.startsWith("image/"),
       );
       const t = data.getData("text/plain");
+      const cells = sheetCells(data.getData("text/html"), t);
+      const some = data.files.length > 0;
       e.preventDefault();
-      const a = point(pointer.current.x, pointer.current.y);
+      // 마우스를 움직이지 않고 이어 붙이면 앞 메모를 덮지 않게 비켜 놓는다.
+      const a = clear(point(pointer.current.x, pointer.current.y));
       // FR-73: PowerPoint 슬라이드면 원본까지 보관한다. 클립보드는 이 붙여넣기 때만 읽는다.
       try {
         const slide = await api.pasteSlide(a);
@@ -1076,13 +1098,23 @@ export function Board() {
       } catch {
         // 클립보드를 못 열어 슬라이드인지 모를 때도 브라우저가 준 글·이미지는 그대로 붙인다.
       }
+      if (cells) {
+        // 엑셀은 칸을 그림으로도 함께 준다. 고치고 찾을 수 있게 표나 글로 붙인다.
+        if (cells.length > 1 || cells[0].length > 1) return sheet(a, cells);
+        await create(a, pasteKind(cells[0][0]), cells[0][0]);
+        return;
+      }
+      if (some && !t) {
+        const paths = await api.clipboardFiles().catch(() => []);
+        if (paths.length && ((await files(paths, a)) || !image)) return;
+      }
       if (image) {
         markTouched();
         const m = await api.createImage(a, image);
         set((d) => d && { ...d, memos: [...d.memos, m] });
         return;
       }
-      if (!t) return;
+      if (!t) return void (some && say("붙일 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요"));
       await create(a, pasteKind(t), t);
     }
     function wheel(e: WheelEvent) {

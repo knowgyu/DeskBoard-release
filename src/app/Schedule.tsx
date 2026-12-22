@@ -15,7 +15,10 @@ export const hh = (min: number) =>
 const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
 /** 메모 첫 줄에서 Markdown 기호(#, - [ ], 1. 등)를 뺀 일정 제목. */
 export function titleOf(md: string) {
-  const line = md.split("\n").find((l) => l.trim()) ?? "";
+  // 표 줄은 칸만 남긴다. 빈 줄과 표의 구분선은 건너뛴다.
+  const cells = (l: string) =>
+    /^\s*\|/.test(l) ? l.split(/(?<!\\)\|/).map((c) => c.trim()).filter((c) => c && !/^:?-+:?$/.test(c)).join(" · ") : l;
+  const line = md.split("\n").map(cells).find((l) => l.trim()) ?? "";
   return line
     .trim()
     .replace(/^#{1,6}\s+/, "")

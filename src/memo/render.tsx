@@ -10,14 +10,14 @@ function plain(c: string | Inline[] = []): string {
     ? c
     : c.map((i) => i.text ?? plain(i.content)).join("");
 }
-export function textOf(blocks: Block[]): string {
+export function textOf(blocks: Block[], gap = " "): string {
   return blocks
     .map((b) => {
       const c = b.content;
       const body =
         c && typeof c === "object" && !Array.isArray(c)
           ? c.rows
-              .map((r) => r.cells.map((v) => plain(content(v))).join(" "))
+              .map((r) => r.cells.map((v) => plain(content(v))).join(gap))
               .join("\n")
           : plain(c);
       return body + (b.children?.length ? "\n" + textOf(b.children) : "");

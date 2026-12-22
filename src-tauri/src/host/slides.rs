@@ -14,6 +14,7 @@ use windows_sys::Win32::{
 const PACKAGE: &str = "PowerPoint 14.0 Slides Package";
 const LIMIT: usize = 64 << 20;
 const CF_DIB: u32 = 8;
+const CF_HDROP: u32 = 15;
 const CLIP: &str = "클립보드를 사용할 수 없어요. 다시 시도해 주세요.";
 const FILE: &str = "슬라이드 원본을 확인할 수 없어요. 메뉴에서 이미지로 복사해 주세요.";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -178,6 +179,24 @@ fn read_slides(window: &WebviewWindow) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
     let png = clip.read(format("PNG")?);
     Ok(package.zip(png))
 }
+/// Paths in a CF_HDROP block: DROPFILES (offset, point, flags), then a double-NUL list of UTF-16 names.
+fn dropped(b: &[u8]) -> Vec<String> {
+    let word = |i: usize| b.get(i..i + 4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
+    let (Some(at), Some(1..)) = (word(0), word(16)) else { return vec![] };
+    let wide: Vec<u16> = b.get(at as usize..).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    wide.split(|c| *c == 0).take_while(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+}
+/// Ctrl+V on the board: files copied in Explorer, handled like dropped files.
+#[tauri::command]
+pub async fn clipboard_files(window: WebviewWindow) -> Result<Vec<String>> {
+    blocking(move || {
+        if unsafe { IsClipboardFormatAvailable(CF_HDROP) } == 0 {
+            return Ok(vec![]);
+        }
+        Ok(Clipboard::open(&window)?.read(CF_HDROP).map(|b| dropped(&b)).unwrap_or_default())
+    })
+    .await
+}
 /// Runs clipboard work on a blocking thread: waiting for the clipboard must not stall the UI.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -238,6 +257,16 @@ mod tests {
     use super::*;
     use crate::core::slide::tests::{package, slide};
     use serde_json::json;
+    #[test]
+    fn FR11_copied_file_paths() {
+        let mut b = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+        b.extend("C:\\일\\보고서.xlsx\0D:\\b.txt\0\0쓰레기".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(dropped(&b), ["C:\\일\\보고서.xlsx", "D:\\b.txt"]);
+        assert!(dropped(&b[..10]).is_empty());
+        b[16] = 0;
+        assert!(dropped(&b).is_empty());
+        assert!(dropped(&[255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]).is_empty());
+    }
     #[test]
     fn FR73_waits_for_another_app_to_release_the_clipboard() {
         // Found with tests/slides-matrix.ps1: a copy failed while another app held the

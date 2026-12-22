@@ -8,6 +8,7 @@ describe("시간표", () => {
     expect(titleOf("\n## **주간** 회의")).toBe("주간 회의");
     expect(titleOf("1. 첫째")).toBe("첫째");
     expect(titleOf("* [x] 끝")).toBe("끝");
+    expect(titleOf("|  |  |\n| --- | --- |\n| 품목 | 수량 |")).toBe("품목 · 수량");
   });
   it("겹치는 일정은 나란히, 안 겹치면 한 줄 (#12)", () => {
     const r = lanes([

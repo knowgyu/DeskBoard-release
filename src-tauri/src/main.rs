@@ -50,6 +50,7 @@ fn main() {
             archive_action,
             bodies,
             host::slides::paste_slide,
+            host::slides::clipboard_files,
             host::slides::copy_slide,
             create_memo,
             save_memo,

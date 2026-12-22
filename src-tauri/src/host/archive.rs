@@ -371,6 +371,11 @@ mod tests {
 /// "## 제목", "- [ ] 할 일", "1. 항목" → 글만.
 fn heading(line: &str) -> String {
     let mut t = line.trim();
+    if t.starts_with('|') {
+        // 표 줄은 칸만 남긴다. 구분선은 빈 줄이 된다.
+        let cells = t.split('|').map(str::trim).filter(|c| c.chars().any(|c| !matches!(c, '-' | ':')));
+        return cells.collect::<Vec<_>>().join(" · ");
+    }
     for p in ["#", ">", "*", "-", "+"] {
         while let Some(r) = t.strip_prefix(p) {
             t = r.trim_start();
@@ -397,6 +402,8 @@ mod title_tests {
         assert_eq!(super::heading("- [x] 끝남"), "끝남");
         assert_eq!(super::heading("12. 열두째"), "열두째");
         assert_eq!(super::heading("```"), "");
+        assert_eq!(super::heading("| 품목 | 수량 |"), "품목 · 수량");
+        assert_eq!(super::heading("| --- | :-: |"), "");
         assert_eq!(super::heading("**결정:** 금요일"), "결정: 금요일");
     }
 }
