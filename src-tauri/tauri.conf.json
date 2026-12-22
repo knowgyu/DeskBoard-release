@@ -14,7 +14,7 @@
     "resources": { "../public/licenses/": "licenses/" },
     "windows": {
       "webviewInstallMode": { "type": "skip" },
-      "nsis": { "installMode": "currentUser", "languages": ["Korean"] }
+      "nsis": { "installMode": "currentUser", "languages": ["Korean"], "installerHooks": "installer.nsh" }
     },
     "icon": ["icons/icon.ico"]
   }

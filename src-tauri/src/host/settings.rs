@@ -185,6 +185,7 @@ fn relocate(s: &mut Store, to: &Path, config: &Path) -> Result<()> {
         "ai.json",
         ".deskboard/index.sqlite",
         ".deskboard/search.sqlite",
+        ".deskboard/search-2.sqlite",
         ".deskboard/state.json",
         ".deskboard/window.json",
     ] {

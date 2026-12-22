@@ -370,6 +370,8 @@ export function Board() {
   const [all, globalSearch] = useState(false);
   const [query, find] = useState("");
   const [hits, results] = useState<Hit[]>([]);
+  /** 오늘 판에 없을 때 알려 줄, 다른 날에서 찾은 메모 수. */
+  const [elsewhere, others] = useState(0);
   /** FR-69: 모든 날 찾기에서 "AI에게 묻기"를 눌렀을 때의 답. 검색어가 바뀌면 지운다. */
   const [answer, reply] = useState<(Answer & { q: string; busy?: boolean }) | undefined>();
   async function askAi() {
@@ -470,25 +472,30 @@ export function Board() {
   }, [day?.day, day?.memos.length, settings]);
   useEffect(() => {
     cursor.current = 0;
+    others(0);
     if (!query || !day) {
       results([]);
       return;
     }
-    if (!all && day.memos.every((m) => m.md !== undefined)) {
-      results(
-        day.memos
-          .filter((m) => m.md.toLowerCase().includes(query.toLowerCase()))
-          .map((m) => ({ day: day.day, id: m.id, text: m.md })),
-      );
-      return;
-    }
+    // 이 판의 글은 바로 찾고, 슬라이드 속 글과 다른 날은 색인에서 이어 찾는다.
+    const here: Hit[] = all
+      ? []
+      : day.memos
+          .filter((m) => m.md?.toLowerCase().includes(query.toLowerCase()))
+          .map((m) => ({ day: day.day, id: m.id, text: m.md }));
+    if (!all) results(here);
     let live = true;
     // Q45: 색인을 다시 만들 때만 오래 걸린다. 0.3초 넘게 기다리면 "검색 준비 중…"을 보인다.
-    const slow = setTimeout(() => live && prepare(true), 300);
+    const slow = setTimeout(() => live && !here.length && prepare(true), 300);
     api
       .search(query)
       .then((r) => {
-        if (live) results(all ? r : r.filter((h) => h.day === day.day));
+        if (!live) return;
+        if (all) return results(r);
+        const ids = new Set(day.memos.map((m) => m.id));
+        const found = new Set(here.map((h) => h.id));
+        results([...here, ...r.filter((h) => h.day === day.day && ids.has(h.id) && !found.has(h.id))]);
+        others(new Set(r.filter((h) => !ids.has(h.id)).map((h) => h.id)).size);
       })
       .finally(() => {
         clearTimeout(slow);
@@ -612,6 +619,45 @@ export function Board() {
     set((d) => d && { ...d, view: next });
     if (save && !past) api.view(next);
   }
+  // 위쪽 띠가 뜰 때 메모 제목을 덮으면 판을 그만큼 내리고, 띠가 사라지면 되돌린다.
+  // 그 사이 판을 움직였으면 되돌리지 않는다. 끌거나 쓰는 중에는 건드리지 않는다.
+  const bands = useRef<HTMLDivElement>(null);
+  const lifted = useRef<{ from: Day["view"]; to: Day["view"] }>();
+  const busy = useRef(false);
+  busy.current = !!editing;
+  useEffect(() => {
+    const el = bands.current;
+    if (!el) return;
+    let down = false;
+    const press = (e: Event) => (down = e.type === "pointerdown");
+    const names = ["pointerdown", "pointerup", "pointercancel"];
+    names.forEach((n) => addEventListener(n, press, true));
+    const seen = new ResizeObserver(() => {
+      const d = latest.current;
+      if (!d || down || busy.current || el.querySelector(".band-list")) return;
+      const r = el.getBoundingClientRect();
+      const { x, y, zoom } = d.view;
+      if (!r.height) {
+        const l = lifted.current;
+        lifted.current = undefined;
+        if (l && l.to.x === x && l.to.y === y && l.to.zoom === zoom) view(l.from);
+        return;
+      }
+      const tops = d.memos
+        .filter((m) => !m.torn && x + m.x * zoom < r.right && x + (m.x + m.w) * zoom > r.left)
+        .map((m) => y + m.y * zoom)
+        .filter((top) => top >= r.top - 24 && top < r.bottom + 12);
+      if (!tops.length) return;
+      const to = { x, y: y + r.bottom + 12 - Math.min(...tops), zoom };
+      lifted.current = { from: lifted.current?.from ?? d.view, to };
+      view(to);
+    });
+    seen.observe(el);
+    return () => {
+      seen.disconnect();
+      names.forEach((n) => removeEventListener(n, press, true));
+    };
+  }, [!day, past, !!splitting]);
   function zoom(n: number, x = innerWidth / 2, y = innerHeight / 2) {
     n = Math.min(2, Math.max(0.25, n));
     const at = point(x, y);
@@ -1502,7 +1548,23 @@ export function Board() {
             query &&
             !all && (
               <span className="preparing ui-label">
-                {hits.length ? hits.length + "개" : "없음"}
+                {hits.length ? (
+                  hits.length + "개"
+                ) : elsewhere ? (
+                  <button
+                    title="모든 날에서 찾은 메모 보기"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      globalSearch(true);
+                      expand(true);
+                      openFind();
+                    }}
+                  >
+                    다른 날 {elsewhere}개
+                  </button>
+                ) : (
+                  "없음"
+                )}
               </span>
             )
           )}
@@ -1556,7 +1618,7 @@ export function Board() {
       )}
       {!past && !splitting && (
         // 설정을 여는 동안 띠의 펼친 목록은 숨기고, 닫으면 그대로 돌아온다(#8).
-        <div className={"band-stack" + (settings && !leaving ? " quiet" : "")}>
+        <div ref={bands} className={"band-stack" + (settings && !leaving ? " quiet" : "")}>
           <Band
             key={day.today}
             opened={ai.opened}

@@ -2,48 +2,70 @@ use super::store::{read, Result, Store, ERR};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
 use std::fs;
-use crate::core::snippet::{links, plain, window};
+use crate::core::{slide::words, snippet::{links, plain, window}};
+/// FR-73: `slide`는 보관한 PowerPoint 슬라이드 안의 글. 이 기기의 찾기에만 쓰고 AI로는 보내지 않는다.
 /// Q59: `body`는 Markdown 기호를 뺀 보이는 글, `links`는 링크 주소. 둘 다 찾는다.
 fn schema(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, day UNINDEXED, body, links, tokenize='trigram');")
+    c.execute_batch("CREATE VIRTUAL TABLE notes USING fts5(id UNINDEXED, day UNINDEXED, body, links, slide, tokenize='trigram');")
 }
-fn insert(c: &Connection, id: &str, d: &str, md: &str) -> rusqlite::Result<()> {
+fn insert(c: &Connection, id: &str, d: &str, md: &str, slide: &str) -> rusqlite::Result<()> {
     c.execute(
-        "INSERT INTO notes(id,day,body,links) VALUES(?,?,?,?)",
-        params![id, d, plain(md), links(md)],
+        "INSERT INTO notes(id,day,body,links,slide) VALUES(?,?,?,?,?)",
+        params![id, d, plain(md), links(md), slide],
     )?;
     Ok(())
+}
+/// 메모에 붙은 슬라이드 원본에서 뽑은 글. 원본이 없거나 읽을 수 없으면 빈 글이다.
+fn slide(s: &Store, m: &V) -> String {
+    if !m["slide"].is_string() {
+        return String::new();
+    }
+    let file = s.path(m).ok().zip(m["home"].as_str()).zip(m["id"].as_str());
+    file.and_then(|((_, home), id)| fs::read(s.dir(home).join("images").join(format!("{id}.pptclip"))).ok())
+        .map(|b| words(&b))
+        .unwrap_or_default()
 }
 /// 결과마다 찾은 자리 앞뒤 한 줄(`text`)과 그 안의 찾은 말 위치(`at`, 글자 단위)를 준다(#10).
 fn query(c: &Connection, q: &str) -> rusqlite::Result<Vec<V>> {
     let (sql, arg) = if q.chars().count() < 3 {
-        ("SELECT id,day,body FROM notes WHERE instr(lower(body),lower(?1))>0 OR instr(lower(links),lower(?1))>0 ORDER BY day DESC",q.to_string())
+        ("SELECT id,day,body,slide FROM notes WHERE instr(lower(body),lower(?1))>0 OR instr(lower(links),lower(?1))>0 OR instr(lower(slide),lower(?1))>0 ORDER BY day DESC",q.to_string())
     } else {
         (
-            "SELECT id,day,body FROM notes WHERE notes MATCH ? ORDER BY day DESC",
+            "SELECT id,day,body,slide FROM notes WHERE notes MATCH ? ORDER BY day DESC",
             format!("\"{}\"", q.replace('"', "\"\"")),
         )
     };
     let mut s = c.prepare(sql)?;
     let rows = s.query_map([arg], |row| {
-        let cut = window(&row.get::<_, String>(2)?, q);
-        Ok(json!({"id":row.get::<_,String>(0)?,"day":row.get::<_,String>(1)?,"text":cut.text,"at":[cut.start,cut.end]}))
+        let mut cut = window(&row.get::<_, String>(2)?, q);
+        let slide = row.get::<_, String>(3)?;
+        let from_slide = cut.start == cut.end && !slide.is_empty();
+        if from_slide {
+            cut = window(&slide, q);
+        }
+        Ok(json!({"id":row.get::<_,String>(0)?,"day":row.get::<_,String>(1)?,"text":cut.text,"at":[cut.start,cut.end],"slide":from_slide}))
     })?;
     rows.collect()
 }
-/// 색인 모양이 바뀌어(Q59) 파일 이름도 바꿨다. 예전 `index.sqlite`는 지운다.
+/// 색인 모양이 바뀌면 파일 이름도 바꾼다(Q59, 1.7.3의 `slide`). 예전 색인은 지운다.
+const OLD: [&str; 2] = [".deskboard/index.sqlite", ".deskboard/search.sqlite"];
+fn forget(s: &Store) {
+    for f in OLD {
+        let _ = fs::remove_file(s.root.join(f));
+    }
+}
 fn path(s: &Store) -> std::path::PathBuf {
-    s.root.join(".deskboard/search.sqlite")
+    s.root.join(".deskboard/search-2.sqlite")
 }
 pub fn invalidate(s: &Store) {
     let _ = fs::remove_file(path(s));
-    let _ = fs::remove_file(s.root.join(".deskboard/index.sqlite"));
+    forget(s);
 }
 pub fn maintain(s: &Store, id: Option<&str>) {
     let file = path(s);
     let fresh = !file.exists();
     if fresh {
-        let _ = fs::remove_file(s.root.join(".deskboard/index.sqlite"));
+        forget(s);
     }
     if fresh && (s.items().len() > 1 || s.dates().len() != 1) {
         return;
@@ -61,7 +83,7 @@ pub fn maintain(s: &Store, id: Option<&str>) {
         .map_err(|_| ERR)?;
         for m in s.items().iter().filter(|m| id.is_none_or(|i| m["id"] == i)) {
             let md = fs::read_to_string(s.path(m)?.with_extension("md")).map_err(|_| ERR)?;
-            insert(&tx, m["id"].as_str().ok_or(ERR)?, &s.day, &md).map_err(|_| ERR)?;
+            insert(&tx, m["id"].as_str().ok_or(ERR)?, &s.day, &md, &slide(s, m)).map_err(|_| ERR)?;
         }
         tx.commit().map_err(|_| ERR.into())
     })();
@@ -97,12 +119,15 @@ pub fn search(s: &Store, q: &str) -> Result<Vec<V>> {
     let mut c = Connection::open(path(s)).map_err(|_| ERR)?;
     let tx = c.transaction().map_err(|_| ERR)?;
     schema(&tx).map_err(|_| ERR)?;
+    // 넘어온 메모는 여러 날에 있다. 슬라이드는 한 번만 연다.
+    let mut seen = std::collections::HashMap::new();
     for d in s.dates() {
         let board = read(s.dir(&d).join("board.json"))?;
         for m in board["memos"].as_array().ok_or(ERR)? {
             let id = m["id"].as_str().ok_or(ERR)?;
             let md = fs::read_to_string(s.path(m)?.with_extension("md")).map_err(|_| ERR)?;
-            insert(&tx, id, &d, &md).map_err(|_| ERR)?;
+            let text = seen.entry(id.to_owned()).or_insert_with(|| slide(s, m));
+            insert(&tx, id, &d, &md, text).map_err(|_| ERR)?;
         }
     }
     tx.commit().map_err(|_| ERR)?;
@@ -113,7 +138,8 @@ pub fn candidates(s: &Store, terms: &[String], limit: usize) -> Result<Vec<(Stri
     let mut score: std::collections::HashMap<String, (usize, String)> = Default::default();
     for t in terms {
         let mut seen = std::collections::HashSet::new();
-        for row in search(s, t)? {
+        // 슬라이드 글로만 걸린 것은 AI 후보가 아니다.
+        for row in search(s, t)?.into_iter().filter(|r| r["slide"] != true) {
             let (Some(id), Some(day)) = (row["id"].as_str(), row["day"].as_str()) else { continue };
             let e = score.entry(id.to_owned()).or_insert((0, day.to_owned()));
             if seen.insert(id.to_owned()) {
@@ -147,6 +173,7 @@ mod tests {
                 } else {
                     "회의 준비"
                 },
+                "",
             )
             .unwrap()
         }
@@ -167,9 +194,9 @@ mod tests {
     fn FR13_search_visible_text_and_link_address() {
         let db = Connection::open_in_memory().unwrap();
         schema(&db).unwrap();
-        insert(&db, "a", "2026-12-20", "- [ ] **망고주스** 주문\n").unwrap();
-        insert(&db, "b", "2026-12-20", "[사내 포털](https://portal.corp.example/wiki)\n").unwrap();
-        insert(&db, "c", "2026-12-20", "`ssh build01` 접속\n").unwrap();
+        insert(&db, "a", "2026-12-20", "- [ ] **망고주스** 주문\n", "").unwrap();
+        insert(&db, "b", "2026-12-20", "[사내 포털](https://portal.corp.example/wiki)\n", "").unwrap();
+        insert(&db, "c", "2026-12-20", "`ssh build01` 접속\n", "").unwrap();
         let ids = |q: &str| query(&db, q).unwrap().iter().map(|h| h["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(ids("망고주스 주문"), ["a"]);
         assert_eq!(ids("build01 접속"), ["c"]);

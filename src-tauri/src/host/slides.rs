@@ -289,7 +289,8 @@ mod tests {
         let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
         let mut s = Store::open(root.clone()).unwrap();
         let day = s.day.clone();
-        let pkg = package(&[&slide("", ""), &slide("", "")]);
+        let words = "<p:sld><a:p><a:r><a:t>3분기 견적</a:t></a:r></a:p></p:sld>";
+        let pkg = package(&[&slide("", ""), &slide("", ""), words]);
         let png = include_bytes!("../../icons/dark32.png").to_vec();
         let m = s
             .insert(
@@ -309,6 +310,11 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with("-1.png"));
+        // Search finds the text inside the slides; the AI never gets it as a candidate.
+        let hits = crate::host::index::search(&s, "견적").unwrap();
+        assert_eq!((hits.len(), hits[0]["text"].as_str()), (1, Some("3분기 견적")));
+        assert_eq!(crate::host::index::search(&s, "3분기 견적").unwrap().len(), 1);
+        assert!(crate::host::index::candidates(&s, &["견적".into()], 9).unwrap().is_empty());
         let s = Store::open(root.clone()).unwrap();
         assert_eq!(stored(&s, &id, None).unwrap(), (pkg.clone(), png.clone()));
         // Past days read the memo from that day's board (FR-24).

@@ -260,6 +260,22 @@ export function Schedule({
     const off = ((current - lo) * row) / 30 - i * row;
     return !tomorrow && current < hi && off > -10 && off < 27;
   };
+  // 지금 시각이 화면 밖이면 보이게 스크롤한다. 펴거나 "오늘"을 누를 때는 바로, 시간이 흐를 때는
+  // 10분 동안 시간표를 만지지 않았을 때만 한다. 다른 시간을 보는 중에 끌려가지 않게.
+  const panel = useRef<HTMLElement>(null);
+  const touched = useRef(0);
+  const shown = useRef("");
+  useEffect(() => {
+    const el = panel.current;
+    const line = el?.querySelector<HTMLElement>(".now");
+    const view = [open, tomorrow, lo, hi].join();
+    const fresh = shown.current !== view;
+    shown.current = view;
+    if (!el || !line || edit || (!fresh && Date.now() - touched.current < 600000)) return;
+    const box = el.getBoundingClientRect();
+    const y = line.getBoundingClientRect().top - box.top;
+    if (y < 60 || y > el.clientHeight - 40) el.scrollTop += y - el.clientHeight / 3;
+  }, [open, tomorrow, lo, hi, current]);
   const named = slots.filter((b) => b.title).length;
   const brief = tomorrow
     ? named ? "일정 " + named + "개" : "일정이 없어요"
@@ -270,6 +286,9 @@ export function Schedule({
         : "다음 · " + next.start + " " + next.title + " (" + inText(minutes(next.start) - current) + ")";
   return (
     <aside
+      ref={panel}
+      onPointerDownCapture={() => (touched.current = Date.now())}
+      onWheelCapture={() => (touched.current = Date.now())}
       className={"panel schedule ui-small " + (open ? "" : "mini") + (closing ? " closing" : "")}
       style={
         open

@@ -120,6 +120,50 @@ pub fn count(bytes: &[u8]) -> usize {
         .and_then(|mut z| slides(&mut z))
         .map_or(0, |(_, s)| s.len())
 }
+/// Visible text of the slides (shapes, tables, SmartArt, charts), one paragraph per piece, for search.
+pub fn words(bytes: &[u8]) -> String {
+    static PARA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<a:p(?:\s[^>]*)?>(.*?)</a:p>").unwrap());
+    static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<a:t(?:\s[^>]*)?>(.*?)</a:t>").unwrap());
+    let Ok(mut z) = ZipArchive::new(Cursor::new(bytes)) else {
+        return String::new();
+    };
+    let mut out: Vec<String> = vec![];
+    for slide in slides(&mut z).map(|(_, s)| s).unwrap_or_default() {
+        let mut parts = vec![slide.clone()];
+        for kind in ["diagramData", "chart"] {
+            parts.extend(related(&mut z, &slide, kind));
+        }
+        for xml in parts.iter().filter_map(|p| text(&mut z, p)) {
+            for p in PARA.captures_iter(&xml) {
+                let line: String = RUN.captures_iter(&p[1]).map(|c| unescape(&c[1])).collect();
+                let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !line.is_empty() {
+                    out.push(line);
+                }
+            }
+        }
+    }
+    out.join(" · ")
+}
+fn unescape(s: &str) -> String {
+    static ENTITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&(#x?[0-9A-Fa-f]+|\w+);").unwrap());
+    ENTITY
+        .replace_all(s, |c: &Captures| {
+            let code = match &c[1] {
+                "amp" => return "&".into(),
+                "lt" => return "<".into(),
+                "gt" => return ">".into(),
+                "quot" => return "\"".into(),
+                "apos" => return "'".into(),
+                e => match e.strip_prefix("#x") {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => e.strip_prefix('#').and_then(|d| d.parse().ok()),
+                },
+            };
+            code.and_then(char::from_u32).map_or_else(|| c[0].to_owned(), String::from)
+        })
+        .into_owned()
+}
 fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let a = s.find(open)? + open.len();
     let b = a + s[a..].find(close)?;
@@ -1094,5 +1138,12 @@ pub(crate) mod tests {
             "clipboard/presentation.xml"
         );
         assert_eq!(resolve("x/y.xml", "/z.xml"), "z.xml");
+    }
+    #[test]
+    fn FR73_words_join_runs_and_decode() {
+        let one = r#"<p:sld><a:p><a:pPr/><a:r><a:t>3분기 </a:t></a:r><a:r><a:t>견적 &amp; 일정</a:t></a:r></a:p><a:p><a:endParaRPr/></a:p></p:sld>"#;
+        let two = r#"<p:sld><a:tbl><a:p><a:r><a:t>&#xB2E8;가 &#60;A&gt;</a:t></a:r></a:p></a:tbl></p:sld>"#;
+        assert_eq!(words(&package(&[one, two])), "3분기 견적 & 일정 · 단가 <A>");
+        assert_eq!(words(b"broken"), "");
     }
 }
