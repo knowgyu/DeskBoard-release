@@ -353,7 +353,6 @@ export function Board() {
   }
   // 닫기 전에 칸에 남은 설정을 저장한다. 저장이 거절되면 이유가 보이도록 열어 둔다(#3, #4).
   const closeSettings = () => flushAll().then((ok) => ok && configure(false));
-  const [restoring, confirmRestore] = useState<string>();
   const [cal, calendar] = useState<Calendar>({
     days: [],
     backups: [],
@@ -1616,36 +1615,23 @@ export function Board() {
       />
       {settings && (
         <section className={"panel settings ui-body" + (leaving ? " closing" : "")}>
-          <b>설정</b>
-          {prefs && <Preferences p={prefs} set={preferences} updates={updates} />}
-          <AiPrefs />
-          {cal.backups.length > 0 && <b className="ui-label">백업에서 되돌리기</b>}
-          {restoring ? (
-            <div className="confirm">
-              <span>
-                {restoring.replace("-복원전", " (복원 직전)")} 상태로 돌아가요.
-                지금 상태는 따로 백업해 둬요.
-              </span>
-              <div className="row">
-                <button onClick={() => confirmRestore(undefined)}>취소</button>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    const d = restoring;
-                    confirmRestore(undefined);
-                    action("restore", d);
-                  }}
-                >
-                  복원하기
-                </button>
-              </div>
-            </div>
-          ) : (
-            cal.backups.map((d) => (
-              <button key={d} onClick={() => confirmRestore(d)}>
-                {d.replace("-복원전", " (복원 직전)")}
-              </button>
-            ))
+          <div className="row head">
+            <b className="ui-title">설정</b>
+            <button aria-label="설정 닫기" title="닫기" onClick={closeSettings}>
+              <X />
+            </button>
+          </div>
+          {prefs && (
+            <Preferences
+              p={prefs}
+              set={preferences}
+              updates={updates}
+              backups={cal.backups}
+              today={day.today}
+              restore={(d) => action("restore", d)}
+            >
+              <AiPrefs />
+            </Preferences>
           )}
         </section>
       )}

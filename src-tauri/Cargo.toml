@@ -1,6 +1,6 @@
 [package]
 name = "deskboard"
-version = "1.7.1"
+version = "1.7.2"
 edition = "2021"
 
 [build-dependencies]
@@ -26,8 +26,10 @@ ulid = "=1.2.1"
 regex = "=1.13.2"
 getrandom = "=0.3.4"
 sha2 = "=0.10.9"
+base64 = { version = "=0.22.1", optional = true }
 windows-sys = { version = "=0.61.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation", "Win32_System_RemoteDesktop", "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Networking_WinHttp", "Win32_Security_Credentials"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-qa = []
+# 앱 안 시험(tests/verify.rs)만 쓴다. 배포 빌드에는 들어가지 않는다.
+qa = ["dep:base64"]

@@ -3,6 +3,7 @@ import type { Calendar, Hit } from "../ipc";
 import { ChevronLeft, ChevronRight, CalendarDays, ChevronUp, ChevronDown } from "lucide-react";
 import { Resizer, useWidth } from "./Resizer";
 import type { Day } from "../model";
+import { dayName, dayText } from "./dates";
 export function Archive({
   data,
   day,
@@ -98,7 +99,7 @@ export function Archive({
             {hits ? (
               hits.map((h) => (
                 <button key={h.day + h.id} onClick={() => go(h.day, h.id)}>
-                  <b>{h.day}</b>
+                  <b title={dayText(h.day)}>{dayName(h.day, day.today)}</b>
                   <Excerpt hit={h} />
                 </button>
               ))
@@ -108,19 +109,22 @@ export function Archive({
                 {data.days
                   .filter((e) => e.day < day.today)
                   .map((e) => (
-                    <button key={e.day} onClick={() => go(e.day)}>
-                      <b>
-                        {e.day}
-                        <small>
-                          메모 {e.count}
-                          {e.slots ? " · 일정 " + e.slots : ""}
-                        </small>
-                      </b>
-                      {e.titles?.map((t, i) => (
-                        <span key={i} className="title">
-                          {t}
-                        </span>
-                      ))}
+                    <button key={e.day} className="past" title={dayText(e.day)} onClick={() => go(e.day)}>
+                      <span className="chip">{+e.day.slice(8)}</span>
+                      <span className="what">
+                        <b>
+                          {dayName(e.day, day.today)}
+                          <small>
+                            메모 {e.count}
+                            {e.slots ? " · 일정 " + e.slots : ""}
+                          </small>
+                        </b>
+                        {e.titles?.map((t, i) => (
+                          <span key={i} className="title">
+                            {t}
+                          </span>
+                        ))}
+                      </span>
                     </button>
                   ))}
               </>

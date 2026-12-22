@@ -675,6 +675,28 @@ article.moving {
   align-items: baseline;
   gap: var(--space-2);
 }
+.results button.past {
+  flex-direction: row;
+  gap: var(--space-2);
+}
+.results .chip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.results .what .title::before {
+  content: none;
+}
+.results .what {
+  flex: 1;
+  min-width: 0;
+}
 .results button .excerpt {
   color: var(--ink-muted);
   display: -webkit-box;
@@ -694,6 +716,9 @@ article.moving {
   color: var(--ink-faint);
 }
 .results button .title {
+  padding: 0;
+  height: auto;
+  display: block;
   width: 100%;
   overflow: hidden;
   white-space: nowrap;
@@ -736,8 +761,34 @@ article.moving {
   border-top: 1px solid var(--hairline);
   color: var(--ink-muted);
 }
+/* 30분 선은 일정을 넣으려고 마우스를 올렸을 때만 보인다. */
 .tick:nth-child(even) {
-  border-top-style: dashed;
+  border-top: 1px dashed transparent;
+}
+.hours:hover .tick:nth-child(even) {
+  border-top-color: var(--hairline);
+}
+.schedule .day {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-3) var(--space-1) 0;
+  color: var(--ink-muted);
+}
+.schedule .day b {
+  color: var(--ink);
+}
+.schedule .day span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hours .past {
+  position: absolute;
+  top: 0;
+  left: 44px;
+  right: 0;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  pointer-events: none;
 }
 .tick.over {
   outline: 1px dashed var(--accent);
@@ -770,6 +821,10 @@ article.moving {
   opacity: 0.75;
   font-variant-numeric: tabular-nums;
 }
+.slot span small.at {
+  display: inline;
+  margin-right: 5px;
+}
 .slot .tools {
   position: absolute;
   top: 2px;
@@ -801,11 +856,24 @@ article.moving {
 }
 .now {
   position: absolute;
-  left: 36px;
+  left: 0;
   right: 0;
   height: 2px;
-  background: var(--accent);
+  background: var(--now);
   pointer-events: none;
+}
+.now b {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--now-text);
+  color: var(--accent-ink);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .offer {
   position: fixed;
@@ -855,6 +923,155 @@ header button.update-ready::after {
   border-radius: 50%;
   background: var(--accent);
 }
+.settings {
+  background: var(--surface-sunken);
+}
+.settings .head {
+  position: sticky;
+  top: calc(-1 * var(--space-4));
+  z-index: 1;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-3) var(--space-3) var(--space-1) var(--space-4);
+  background: var(--surface-sunken);
+}
+.settings h3 {
+  margin: var(--space-2) var(--space-1) calc(-1 * var(--space-2));
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.settings .card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.settings .card > * + * {
+  border-top: 1px solid var(--hairline);
+}
+.settings .card > .row,
+.settings details > :is(.row, .confirm, .fields) {
+  padding: var(--space-2) var(--space-3);
+}
+.settings .card > .row,
+.settings summary {
+  min-height: 44px;
+}
+.settings .row {
+  gap: var(--space-3);
+}
+.settings .row > :first-child:not(:only-child) {
+  min-width: 0;
+}
+.settings .row > :is(button, .seg, .range, select, input) {
+  flex: none;
+}
+.settings .name {
+  display: block;
+}
+.settings small {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.settings .row small {
+  display: block;
+}
+.settings small.on::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.settings summary {
+  cursor: pointer;
+  list-style: none;
+}
+.settings summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--space-2);
+  border: solid var(--ink-muted);
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(-45deg);
+}
+.settings details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.settings summary:hover {
+  background: var(--surface-hover);
+}
+.settings summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.settings .fields {
+  display: grid;
+  gap: var(--space-3);
+}
+.settings .range {
+  display: flex;
+  gap: var(--space-1);
+}
+.seg {
+  display: flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline);
+  font-weight: 600;
+}
+.seg button {
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+button.btn {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+button:is(.btn, .primary):disabled {
+  opacity: 0.55;
+}
+.settings input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ink-faint);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.settings input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.settings input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+.settings input[type="checkbox"]:checked::after {
+  transform: translateX(14px);
+  background: var(--accent-ink);
+}
 .settings label.col {
   display: grid;
   gap: var(--space-1);
@@ -863,12 +1080,8 @@ header button.update-ready::after {
   font-family: var(--font-mono);
   font-size: 12px;
   resize: vertical;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  padding: var(--space-1);
-  border-radius: var(--radius-sm);
 }
-.settings :is(input, select) {
+.settings :is(textarea, select, input:not([type="checkbox"])) {
   background: var(--surface);
   border: 1px solid var(--hairline);
   padding: var(--space-1);
@@ -878,9 +1091,6 @@ header button.update-ready::after {
 .settings .model-picker select {
   flex: 1;
   min-width: 0;
-}
-.settings small {
-  overflow-wrap: anywhere;
 }
 body:has(.idle) :is(header, .panel) {
   backdrop-filter: none;
@@ -1114,11 +1324,6 @@ body:has(.idle) :is(header, .panel) {
 }
 .corners .split {
   color: var(--accent-text);
-}
-.settings .ai-title {
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
 }
 .settings .ai-detail {
   color: var(--ink-muted);

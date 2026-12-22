@@ -2,7 +2,7 @@
 // AI only proposes. Nothing changes until the user presses 받기, and every 받기 can be undone.
 import type { Step } from "./undo";
 import { useFlush } from "./flush";
-import { useEffect, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
   CalendarClock,
   Combine,
@@ -346,6 +346,11 @@ const choices: [AiKind, string][] = [
   ["claude", "Claude 앱"],
   ["gemini", "Gemini CLI"],
 ];
+/** 접힌 칸의 저장이 거절되면 펼쳐서 이유가 보이게 한다. */
+function reveal(el: Element | null) {
+  el?.closest("details")?.setAttribute("open", "");
+  return false;
+}
 // FR-64: 사내 토큰 접두사·서버 이름처럼 규칙이 모르는 비밀. 한 줄에 하나, 대소문자 무시.
 function BlockWords() {
   const [saved, setSaved] = useState<string[]>();
@@ -378,10 +383,11 @@ function BlockWords() {
       return false;
     }
   }
-  flush.current = save;
+  const box = useRef<HTMLLabelElement>(null);
+  flush.current = async () => (await save()) || reveal(box.current);
   if (!saved) return null;
   return (
-    <label className="col">
+    <label className="col" ref={box}>
       이 글자가 들어간 메모는 AI에 보내지 않기
       <textarea
         rows={3}
@@ -451,7 +457,7 @@ function ModelPicker({ cfg, draft, edit, save, disabled, keyEntered }: {
           </select>
         </label>
         {canLoad && (
-          <button disabled={disabled || loading} onClick={() => setRefresh(refresh + 1)}>
+          <button className="btn" disabled={disabled || loading} onClick={() => setRefresh(refresh + 1)}>
             {loading ? "조회 중…" : needsKey && !refresh ? "저장된 키로 조회" : "새로고침"}
           </button>
         )}
@@ -487,7 +493,8 @@ export function AiPrefs() {
     });
   }, []);
   // 주소·모델·예약 시각·키는 칸을 떠날 때 저장한다. 패널을 바로 닫아도 여기서 저장한다.
-  flush.current = async () =>
+  const box = useRef<HTMLDetailsElement>(null);
+  const pending = async () =>
     !cfg || !draft
       ? true
       : key ||
@@ -496,6 +503,7 @@ export function AiPrefs() {
           (draft.tidyMinute ?? 480) !== (cfg.tidyMinute ?? 480)
         ? save(draft, key || undefined)
         : true;
+  flush.current = async () => (await pending()) || reveal(box.current);
   if (!cfg || !draft) return null;
   async function save(next: AiConfig, k?: string) {
     setResult("");
@@ -531,8 +539,18 @@ export function AiPrefs() {
   const minute = draft.tidyMinute ?? 480;
 
   return (
-    <>
-      <b className="ai-title">AI</b>
+    <details ref={box}>
+      <summary className="row">
+        <span>
+          <span className="name">AI 연결</span>
+          <small className={cfg.kind !== "off" && cfg.ok ? "on" : ""}>
+            {cfg.kind === "off"
+              ? "쓰지 않음"
+              : choices.find(([k]) => k === cfg.kind)?.[1] + (cfg.ok ? " · 연결됨" : " · 연결 확인 전")}
+          </small>
+        </span>
+      </summary>
+      <div className="fields">
       <label className="row">
         연결 방식
         <select
@@ -579,7 +597,7 @@ export function AiPrefs() {
             />
           </label>
           {cfg.has_key && (
-            <button disabled={testing} onClick={() => save(draft, "")}>키 지우기</button>
+            <button className="btn" disabled={testing} onClick={() => save(draft, "")}>키 지우기</button>
           )}
         </>
       )}
@@ -601,7 +619,7 @@ export function AiPrefs() {
             {cfg.ok
               ? "연결 확인됨"
               : "연결 확인 전이에요"}
-            <button disabled={testing} onClick={check}>
+            <button className="btn" disabled={testing} onClick={check}>
               {testing ? "확인 중…" : "연결 확인"}
             </button>
           </div>
@@ -633,10 +651,11 @@ export function AiPrefs() {
       {(draft.kind === "claude" || draft.kind === "codex") && !cfg.ok && /로그인/.test(result) && (
         <div className="row">
           <small>열리는 창에서 로그인한 뒤 다시 "연결 확인"을 눌러 주세요</small>
-          <button onClick={() => api.aiLogin().catch((e) => setResult(String(e)))}>로그인 창 열기</button>
+          <button className="btn" onClick={() => api.aiLogin().catch((e) => setResult(String(e)))}>로그인 창 열기</button>
           {/* Claude Code 로그인이 없을 때: Codex는 데스크톱 앱 로그인을 그대로 쓰므로 바로 바꿔 볼 수 있다. */}
           {draft.kind === "claude" && cfg.found?.codex && (
             <button
+              className="btn"
               onClick={async () => {
                 await save({ ...draft, kind: "codex", model: "" });
                 await check();
@@ -655,6 +674,7 @@ export function AiPrefs() {
           {detail.said && <p>{detail.said}</p>}
         </details>
       )}
-    </>
+      </div>
+    </details>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { duration } from "./motion";
+import { dayText, inText } from "./dates";
 import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Memo, Slot } from "../model";
@@ -246,12 +247,27 @@ export function Schedule({
       if (moved) add(Math.min(a, b), undefined, Math.max(a, b));
     };
   }
-  const current = now.getHours() * 60 + now.getMinutes();
+  // 자정부터 하루 경계까지는 아직 "오늘"이 어제 날짜라, 시각을 24시 넘게 센다.
+  const late = new Date(+now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10) > day.today;
+  const current = now.getHours() * 60 + now.getMinutes() + (late ? 1440 : 0);
   const next = tomorrow
     ? undefined
     : slots
         .filter((b) => b.title && minutes(b.end) > current)
         .sort((a, b) => minutes(a.start) - minutes(b.start))[0];
+  // 현재 시각 표시에 반쯤 가리는 시각 글자는 아예 비운다.
+  const covered = (i: number) => {
+    const off = ((current - lo) * row) / 30 - i * row;
+    return !tomorrow && current < hi && off > -10 && off < 27;
+  };
+  const named = slots.filter((b) => b.title).length;
+  const brief = tomorrow
+    ? named ? "일정 " + named + "개" : "일정이 없어요"
+    : !next
+      ? named ? "남은 일정이 없어요" : "일정이 없어요"
+      : minutes(next.start) <= current
+        ? "지금 · " + next.title + " (" + next.end + "까지)"
+        : "다음 · " + next.start + " " + next.title + " (" + inText(minutes(next.start) - current) + ")";
   return (
     <aside
       className={"panel schedule ui-small " + (open ? "" : "mini") + (closing ? " closing" : "")}
@@ -289,6 +305,13 @@ export function Schedule({
         </button>
       )}
       {open && (
+        <div className="day">
+          <b className="ui-title">{dayText(d)}</b>
+          <span title={brief}>{brief}</span>
+          {!slots.length && <small>빈 칸을 두 번 누르거나 메모를 끌어다 놓으면 일정이 돼요</small>}
+        </div>
+      )}
+      {open && (
         // 누르면 칸 묶음 전체가 포인터를 잡으므로(끌기), 더블클릭도 묶음에 온다. 그래서 여기서 칸을 고른다(#5).
         <div
           className="hours"
@@ -305,9 +328,12 @@ export function Schedule({
         >
           {Array.from({ length: (hi - lo) / 30 }, (_, i) => (
             <div key={i} className="tick">
-              {i % 2 ? "" : hh(lo + i * 30)}
+              {i % 2 || covered(i) ? "" : start + i / 2 + "시"}
             </div>
           ))}
+          {!tomorrow && current > lo && (
+            <div className="past" style={{ height: ((Math.min(current, hi) - lo) * row) / 30 }} />
+          )}
           {(() => {
             const lane = lanes(slots);
             return slots.map((b) => {
@@ -361,6 +387,7 @@ export function Schedule({
                   />
                 ) : (
                   <span title={b.title + " · " + b.start + "–" + b.end}>
+                    {z - a <= 30 && <small className="at">{b.start}</small>}
                     {b.title}
                     {z - a > 30 && (
                       <small>
@@ -403,7 +430,9 @@ export function Schedule({
             </div>
           )}
           {!tomorrow && current >= lo && current < hi && (
-            <div className="now" style={{ top: ((current - lo) * row) / 30 }} />
+            <div className="now" style={{ top: ((current - lo) * row) / 30 }}>
+              <b>{hh(current)}</b>
+            </div>
           )}
         </div>
       )}
