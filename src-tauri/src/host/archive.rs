@@ -1,6 +1,6 @@
 use super::store::{read, write, Result, Store, ERR};
 use crate::core::{
-    day::{keep, last},
+    day::{blank, keep, last},
     layout::valid_day,
 };
 use serde_json::{json, Value as V};
@@ -74,7 +74,7 @@ impl Store {
         dates
     }
     /// 메모의 첫 글 줄. 목록 기호와 체크박스는 뗀다.
-    fn title(&self, m: &V) -> Option<String> {
+    pub(super) fn title(&self, m: &V) -> Option<String> {
         if let Some(name) = m["file"]["name"].as_str() {
             return Some(name.into());
         }
@@ -145,11 +145,14 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         let at = last(&docs, start);
         let mut kept = vec![];
+        let mut moved = 0;
         for (m, doc) in self.items().iter().zip(&docs) {
             if keep(doc, start, at) {
                 let mut item = m.clone();
                 item["carried"] = json!(true);
                 kept.push(item)
+            } else if !blank(doc) {
+                moved += 1;
             }
         }
         // 남은 메모가 하나라도 있는 그룹만 다음 날로 넘어간다.
@@ -170,13 +173,17 @@ impl Store {
         write(&dest.join("board.json"), &board)?;
         write(
             &self.root.join(".deskboard/state.json"),
-            &json!({"day":next,"previous":self.day}),
+            &json!({"day":next,"previous":self.day,"moved":moved,"told":self.told() + u64::from(moved > 0)}),
         )?;
         self.day = next.into();
         self.board = board;
         super::index::maintain(self, None);
         let _ = self.scan_todos();
         Ok(())
+    }
+    /// 지난 판으로 간 메모를 알려 준 날 수. 처음 며칠만 알려 주려고 센다.
+    fn told(&self) -> u64 {
+        read(self.root.join(".deskboard/state.json")).unwrap_or_default()["told"].as_u64().unwrap_or(0)
     }
     fn undo_info(&self) -> Result<String> {
         let v = read(self.root.join(".deskboard/state.json"))?;
@@ -193,7 +200,7 @@ impl Store {
         self.bring(&self.undo_info()?, None)?;
         write(
             &self.root.join(".deskboard/state.json"),
-            &json!({"day":self.day}),
+            &json!({"day":self.day,"told":self.told()}),
         )
     }
     pub fn bring(&mut self, day: &str, id: Option<&str>) -> Result<()> {

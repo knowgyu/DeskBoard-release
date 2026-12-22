@@ -43,6 +43,7 @@ fn main() {
             load_day,
             calendar,
             host::alarm::timetable,
+            host::notices::notices,
             host::alarm::awake,
             host::alarm::is_idle,
             search_all,

@@ -1,5 +1,6 @@
 // FR-70: 메모 글에서 날짜·시각·마감·목록을 찾아 "다음에 할 일"을 제안한다.
 // AI를 쓰지 않는다. 기기 안에서만 돈다.
+import { planDays } from "../app/dates";
 import { times } from "./time";
 
 export type When = { day: string; min?: number; deadline: boolean };
@@ -142,8 +143,8 @@ export function nextActions(
     out.push({ kind: "alarm", key: c.key, at: c.at, label: `${todayLabel ? "" : dayLabel(c.f.day) + " "}${hh(c.alarmMin)} 알림` });
     const start = c.f.min;
     const end = c.f.end !== undefined && start !== undefined && c.f.end > start ? c.f.end : start! + 60;
-    // 시간표는 오늘과 내일만 쓸 수 있다.
-    if (start !== undefined && !c.f.deadline && c.f.day <= shift(o.today, 1) && start >= o.open[0] * 60 && end <= o.open[1] * 60 && !o.asked.includes("slot " + c.key))
+    // 시간표는 오늘과 내일, 금·토요일에는 월요일까지 쓸 수 있다.
+    if (start !== undefined && !c.f.deadline && planDays(o.today).includes(c.f.day) && start >= o.open[0] * 60 && end <= o.open[1] * 60 && !o.asked.includes("slot " + c.key))
       out.push({
         kind: "slot",
         key: "slot " + c.key,

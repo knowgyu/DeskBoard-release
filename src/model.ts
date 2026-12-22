@@ -74,5 +74,6 @@ export type Slot = {
   memo: string | null;
   alert: boolean;
   fired?: boolean;
+  missed?: boolean;
   snooze?: number | null;
 };

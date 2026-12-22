@@ -12,6 +12,7 @@ pub mod windows;
 
 pub mod ai;
 pub mod alarm;
+pub mod notices;
 pub mod morning;
 
 pub mod slides;

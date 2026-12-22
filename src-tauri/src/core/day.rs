@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Weekday};
 use serde_json::Value as V;
 pub fn business(t: NaiveDateTime, minutes: i64) -> NaiveDate {
     (t - Duration::minutes(minutes)).date()
@@ -6,6 +6,16 @@ pub fn business(t: NaiveDateTime, minutes: i64) -> NaiveDate {
 pub fn due(old: &str, t: NaiveDateTime, minutes: i64) -> Option<String> {
     let d = business(t, minutes).to_string();
     (d.as_str() > old).then_some(d)
+}
+/// 시간표에 미리 쓸 수 있는 마지막 날: 내일. 금·토요일에는 월요일까지.
+pub fn plan_until(day: &str) -> Option<String> {
+    let d: NaiveDate = day.parse().ok()?;
+    let n = match d.weekday() {
+        Weekday::Fri => 3,
+        Weekday::Sat => 2,
+        _ => 1,
+    };
+    Some((d + Duration::days(n)).to_string())
 }
 /// 글을 쓴 시각. 체크박스만 바꾼 저장은 `written`을 바꾸지 않는다(옛 메모는 `edited`).
 fn edits(m: &V) -> impl Iterator<Item = i64> + '_ {
@@ -29,7 +39,7 @@ fn unchecked(bs: &V) -> bool {
         })
     })
 }
-fn blank(m: &V) -> bool {
+pub fn blank(m: &V) -> bool {
     // 글이 없거나, 내용 없는 체크박스 줄만 있는 메모(Ctrl+Shift+N 후 아무것도 안 쓴 것).
     m["kind"] == "text"
         && m["md"].as_str().is_some_and(|s| {
@@ -48,6 +58,7 @@ pub fn keep(m: &V, start: i64, last: Option<i64>) -> bool {
 fn keep_written(m: &V, start: i64, last: Option<i64>) -> bool {
     unchecked(&m["blocks"])
         || m["alarm"]["fired"] == false
+        || m["alarm"]["missed"] == true
         || last.is_some_and(|t| edits(m).any(|e| e >= start && e >= t - 3600 && e <= t))
 }
 #[cfg(test)]
@@ -95,6 +106,7 @@ mod tests {
         ));
         assert!(keep(&json!({"alarm":{"fired":false}}), start, None));
         assert!(!keep(&json!({"alarm":{"fired":true}}), start, None));
+        assert!(keep(&json!({"alarm":{"fired":true,"missed":true}}), start, None), "놓친 알림은 확인할 때까지 남는다");
         assert!(keep(
             &json!({"edited":"1970-01-02T03:46:40Z"}),
             start,
@@ -106,6 +118,13 @@ mod tests {
             Some(start + 3601)
         ));
         assert_eq!(last(&[], start), None);
+    }
+    #[test]
+    fn FR33_friday_plans_until_monday() {
+        for (day, last) in [("2026-12-24", "2026-12-25"), ("2026-12-25", "2026-12-28"), ("2026-12-26", "2026-12-28"), ("2026-12-27", "2026-12-28")] {
+            assert_eq!(plan_until(day).unwrap(), last);
+        }
+        assert!(plan_until("x").is_none());
     }
     #[test]
     fn FR21_checking_is_not_writing_and_blank_is_dropped() {

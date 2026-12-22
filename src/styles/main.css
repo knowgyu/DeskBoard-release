@@ -1238,6 +1238,16 @@ header .search .preparing button {
   opacity: 0.5;
 }
 /* FR-71·72: AI 정리 띠와 아침 확인 띠를 위아래로 쌓는다. */
+.notices .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notices .band {
+  max-width: min(520px, 100%);
+}
+.notices .band > :not(.what) {
+  flex: none;
+}
 .band-stack {
   position: fixed;
   z-index: 40;
@@ -1256,13 +1266,13 @@ header .search .preparing button {
   position: static;
   transform: none;
 }
-.morning .ln.stale {
+:is(.morning, .notices) .ln.stale {
   gap: 4px;
 }
-.morning .ln.stale p {
+:is(.morning, .notices) .ln.stale p {
   min-width: 0;
 }
-.morning .link {
+:is(.morning, .notices) .link {
   display: block;
   max-width: 100%;
   overflow: hidden;
@@ -1272,15 +1282,15 @@ header .search .preparing button {
   text-align: left;
   color: var(--ink);
 }
-.morning .link:hover {
+:is(.morning, .notices) .link:hover {
   text-decoration: underline;
 }
-.morning .ln.stale > button {
+:is(.morning, .notices) .ln.stale > button {
   padding: 4px 8px;
   border-radius: var(--radius-control);
   white-space: nowrap;
 }
-.morning .ln.stale > button:hover:not(:disabled) {
+:is(.morning, .notices) .ln.stale > button:hover:not(:disabled) {
   background: var(--surface);
 }
 .morning .week {

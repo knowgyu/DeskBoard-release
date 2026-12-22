@@ -56,6 +56,11 @@ export type Morning = {
     slots: { day: string; start: string; end: string; title: string; memo?: string }[];
   } | null;
 };
+/** 놓친 알림(FR-39)과 어제 메모가 간 곳(FR-22). */
+export type Notices = {
+  missed: { id: string; memo: string | null; day: string | null; at: string; text: string }[];
+  moved: { day: string; count: number } | null;
+};
 export type AiKind = "off" | "api" | "codex" | "claude" | "gemini";
 export type AiConfig = {
   kind: AiKind;
@@ -113,6 +118,8 @@ export const api = {
   split: (id: string) => invoke<Part[]>("ai_split", { id }),
   morning: (op: "get" | "quiet" | "close" | "week" = "get", id?: string) =>
     invoke<Morning>("morning", { op, id }),
+  notices: (op: "get" | "seen" | "later" | "moved" = "get", id?: string, day?: string | null) =>
+    invoke<Notices>("notices", { op, id, day }),
   /** FR-72: 지난주 돌아보기 요약(누를 때만). */
   week: () => invoke<string>("ai_week"),
   /** FR-69: 지난 메모에서 답 한 줄과 출처. */

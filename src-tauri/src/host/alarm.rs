@@ -1,16 +1,19 @@
 use super::store::{read, write, Result, Store, ERR};
 use crate::core::{
     layout::{valid_day, valid_id},
-    schedule::{next, rings},
+    day::plan_until,
+    schedule::{missed, next, rings},
 };
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value as V};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
     Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager};
 static IDLE: AtomicBool = AtomicBool::new(false);
+/// 시계를 마지막으로 본 때. 0이면 앱을 막 켰다.
+static SEEN: AtomicI64 = AtomicI64::new(0);
 pub(super) fn idle(app: &AppHandle, on: bool) {
     if IDLE.swap(on, Ordering::Relaxed) != on {
         let _ = app.emit("idle", on);
@@ -45,7 +48,7 @@ pub fn check_idle(app: &AppHandle, s: &Store) {
     }
     let _ = app.emit("clock", Local::now().timestamp());
 }
-fn slots(s: &Store, d: &str) -> Result<V> {
+pub(super) fn slots(s: &Store, d: &str) -> Result<V> {
     if !valid_day(d) {
         return Err(ERR.into());
     }
@@ -56,7 +59,7 @@ fn slots(s: &Store, d: &str) -> Result<V> {
         Ok(json!({"v":1,"day":d,"blocks":[]}))
     }
 }
-fn stamp(day: &str, start: &str) -> Option<i64> {
+pub(super) fn stamp(day: &str, start: &str) -> Option<i64> {
     let t = NaiveDateTime::parse_from_str(&format!("{day} {start}"), "%Y-%m-%d %H:%M").ok()?;
     Some(Local.from_local_datetime(&t).earliest()?.timestamp())
 }
@@ -65,15 +68,7 @@ pub fn timetable(db: crate::commands::Db, day: String, blocks: Option<Vec<V>>) -
     let s = db.lock().map_err(|_| ERR)?;
     let mut v = slots(&s, &day)?;
     if let Some(blocks) = blocks {
-        if day < s.day
-            || day
-                > s.day
-                    .parse::<chrono::NaiveDate>()
-                    .map_err(|_| ERR)?
-                    .succ_opt()
-                    .ok_or(ERR)?
-                    .to_string()
-        {
+        if day < s.day || day > plan_until(&s.day).ok_or(ERR)? {
             return Err(ERR.into());
         }
         for b in &blocks {
@@ -111,6 +106,7 @@ pub(super) fn action(app: &AppHandle, event: &V, kind: &str) -> Result<()> {
             .ok_or(ERR)?;
         block["snooze"] = json!(at.timestamp());
         block["fired"] = json!(false);
+        block["missed"] = json!(false);
         write(&s.dir(d).join("timetable.json"), &v)?;
         let _ = app.emit("slots_changed", ());
     } else {
@@ -170,6 +166,8 @@ fn toast(app: AppHandle, event: V, title: &str) -> windows::core::Result<()> {
 }
 pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i64> {
     let now = Local::now().timestamp();
+    let seen = SEEN.swap(now, Ordering::Relaxed);
+    let mut late = false;
     let mut notes = vec![];
     let mut schedules = vec![];
     let mut alerts = vec![];
@@ -193,6 +191,9 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
         dirty = true;
         if rings(at, now, resume) {
             alerts.push(json!({"id":m["id"],"memo":m["id"]}))
+        } else {
+            m["alarm"]["missed"] = json!(true);
+            late = true;
         }
     }
     if dirty {
@@ -230,12 +231,20 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
             dirty = true;
             if rings(at, now, resume) {
                 alerts.push(json!({"date":day,"id":b["id"],"memo":b["memo"],"title":b["title"]}))
+            } else if day == s.day
+                && b["end"].as_str().and_then(|t| stamp(&day, t)).is_some_and(|end| missed(at, end, seen, now))
+            {
+                b["missed"] = json!(true);
+                late = true;
             }
         }
         if dirty {
             write(&s.dir(&day).join("timetable.json"), &v)?;
             let _ = app.emit("slots_changed", ());
         }
+    }
+    if late {
+        let _ = app.emit("notices_changed", ());
     }
     for e in alerts {
         let id = e["memo"].as_str().filter(|id| valid_id(id)).unwrap_or("");

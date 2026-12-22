@@ -1,3 +1,4 @@
+import { alarmText } from "../app/dates";
 import { useImages } from "./images";
 import { useState, useEffect, useRef } from "react";
 import { Pin, Bell, MoreHorizontal, Sparkles } from "lucide-react";
@@ -191,7 +192,7 @@ export function Card({
               onClick={() => m.editLock ? blocked() : showBell(true)}
             >
               <Bell size={12} />
-              {new Date(m.alarm.at).toTimeString().slice(0, 5)}
+              {alarmText(new Date(m.alarm.at))}
             </button>
           )}
         </div>

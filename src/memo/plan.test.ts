@@ -53,6 +53,11 @@ test("FR70_respects_asked_past_and_hours", () => {
   expect(nextActions("내일 10시 회의", { ...opts, asked: first.map((x) => x.key) })).toEqual([]);
 });
 
+test("FR70_friday_offers_monday_slot", () => {
+  const o = nextActions("월요일 10시 회의", { today: "2026-12-18", now: at("2026-12-18T16:00:00"), asked: [], open: [7, 19] });
+  expect(o[1]).toMatchObject({ kind: "slot", day: "2026-12-21", start: "10:00" });
+});
+
 test("FR70_checklist_from_bullets_and_lines", () => {
   expect(toChecklist("할 일\n- 견적서\n- 단가표")).toBe("할 일\n* [ ] 견적서\n* [ ] 단가표");
   expect(toChecklist("1. 하나\n2. 둘")).toBe("* [ ] 하나\n* [ ] 둘");

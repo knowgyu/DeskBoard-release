@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { duration } from "./motion";
-import { dayText, inText } from "./dates";
+import { dayText, inText, planDays } from "./dates";
 import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Memo, Slot } from "../model";
@@ -104,7 +104,11 @@ export function Schedule({
       setOpen(false);
     }, ms);
   };
-  const [tomorrow, tab] = useState(false);
+  // 0 오늘, 1 내일, 2 월요일(금·토요일에만).
+  const [pick, tab] = useState(0);
+  const days = planDays(day.today);
+  const d = days[pick] ?? day.today;
+  const tomorrow = d !== day.today;
   const [slots, set] = useState<Slot[]>([]);
   const [now, clock] = useState(new Date());
   const [edit, input] = useState("");
@@ -119,9 +123,6 @@ export function Schedule({
     setRow(v);
     localStorage.setItem("row:schedule", String(v));
   }
-  const date = new Date(day.today + "T12:00Z");
-  date.setUTCDate(date.getUTCDate() + Number(tomorrow));
-  const d = date.toISOString().slice(0, 10);
   const lo = start * 60,
     hi = end * 60;
   // 화면에서 바꾼 뒤에 출발한 다시 읽기만 받아들인다. 알림 처리(slots_changed) 뒤의 읽기가
@@ -219,7 +220,7 @@ export function Schedule({
       if (Math.abs(p.clientY - y) < 4) {
         if (b.memo) focus(b.memo);
         else input(b.id);
-      } else change(b.id, { ...move(p), fired: false, snooze: null });
+      } else change(b.id, { ...move(p), fired: false, missed: false, snooze: null });
     };
   }
   /** 빈 칸을 누른 채 위아래로 끌면 그 길이만큼 일정을 만든다. 그냥 누르기만 하면 아무 일도 없다(더블클릭은 30분 일정). */
@@ -268,14 +269,14 @@ export function Schedule({
   useEffect(() => {
     const el = panel.current;
     const line = el?.querySelector<HTMLElement>(".now");
-    const view = [open, tomorrow, lo, hi].join();
+    const view = [open, d, lo, hi].join();
     const fresh = shown.current !== view;
     shown.current = view;
     if (!el || !line || edit || (!fresh && Date.now() - touched.current < 600000)) return;
     const box = el.getBoundingClientRect();
     const y = line.getBoundingClientRect().top - box.top;
     if (y < 60 || y > el.clientHeight - 40) el.scrollTop += y - el.clientHeight / 3;
-  }, [open, tomorrow, lo, hi, current]);
+  }, [open, d, lo, hi, current]);
   const named = slots.filter((b) => b.title).length;
   const brief = tomorrow
     ? named ? "일정 " + named + "개" : "일정이 없어요"
@@ -305,12 +306,11 @@ export function Schedule({
       {open ? (
         <div className="row">
           <Clock className="lead" />
-          <button aria-pressed={!tomorrow} onClick={() => tab(false)}>
-            오늘
-          </button>
-          <button aria-pressed={tomorrow} onClick={() => tab(true)}>
-            내일
-          </button>
+          {days.map((x, i) => (
+            <button key={x} aria-pressed={x === d} onClick={() => tab(i)}>
+              {["오늘", "내일", "월요일"][i]}
+            </button>
+          ))}
           <button className="fold" aria-label="시간표 접기" title="접기" onClick={() => toggle(false)}>
             <ChevronUp />
           </button>

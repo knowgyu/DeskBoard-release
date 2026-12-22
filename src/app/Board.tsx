@@ -127,6 +127,8 @@ import { Idle } from "./Idle";
 import { nextActions, type Offer } from "../memo/plan";
 import { Preferences, useUpdates } from "./Preferences";
 import { Morning, freeSlot } from "./Morning";
+import { Notices } from "./Notices";
+import { planDays } from "./dates";
 import type { Prefs } from "../ipc";
 /** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
 function free() {
@@ -254,19 +256,19 @@ export function Board() {
     edit({ id: memo, start: performance.now() });
     return true;
   }
-  /** 오늘(지금 이후), 없으면 내일 시간표의 첫 빈 한 시간에 넣는다. */
+  /** 오늘(지금 이후), 없으면 다음 일하는 날 시간표의 첫 빈 한 시간에 넣는다. */
   async function scheduleTodo(memo: string, text: string) {
     const today = latest.current!.today;
-    const t = new Date(today + "T12:00:00Z");
-    t.setUTCDate(t.getUTCDate() + 1);
-    const tomorrow = t.toISOString().slice(0, 10);
+    // 금·토요일에는 내일(주말)보다 월요일이 다음 일하는 날이다.
+    const next = planDays(today).at(-1)!;
+    const word = planDays(today).length > 2 ? "월요일" : "내일";
     const now = new Date();
     const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const open = [(prefs?.start ?? 7) * 60, (prefs?.end ?? 19) * 60];
     const title = text.length > 40 ? text.slice(0, 40) + "…" : text;
-    for (const [d, from, word] of [
+    for (const [d, from, when] of [
       [today, local === today ? now.getHours() * 60 + now.getMinutes() : 24 * 60, "오늘"],
-      [tomorrow, 0, "내일"],
+      [next, 0, word],
     ] as const) {
       const rows = await api.slots(d);
       const free = freeSlot(rows, Math.max(from, open[0]), open[1]);
@@ -286,10 +288,10 @@ export function Board() {
           },
         ),
       );
-      say(`${word} ${free.start} 시간표에 넣었어요`);
+      say(`${when} ${free.start} 시간표에 넣었어요`);
       return;
     }
-    throw Error("오늘과 내일 시간표에 빈 시간이 없어요");
+    throw Error("오늘과 " + word + " 시간표에 빈 시간이 없어요");
   }
   /** 지난주 돌아보기를 화면 가운데 새 메모로 남긴다. */
   async function weekMemo(md: string) {
@@ -1619,6 +1621,16 @@ export function Board() {
       {!past && !splitting && (
         // 설정을 여는 동안 띠의 펼친 목록은 숨기고, 닫으면 그대로 돌아온다(#8).
         <div ref={bands} className={"band-stack" + (settings && !leaving ? " quiet" : "")}>
+          <Notices
+            key={"notices" + day.today}
+            today={day.today}
+            alarms={day.memos.map((m) => m.alarm?.at).join()}
+            go={(id) => {
+              focus(id);
+              select([id]);
+            }}
+            open={(d) => void go(d)}
+          />
           <Band
             key={day.today}
             opened={ai.opened}
