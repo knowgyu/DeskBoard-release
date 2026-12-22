@@ -25,6 +25,9 @@ export function since(home: string) {
   const [, m, d] = home.split("-").map(Number);
   return m + "/" + d + "부터";
 }
+/** 글 높이가 LONG을 넘으면 메모 높이를 SHORT에서 멈추고 안에서 스크롤한다. */
+export const LONG = 640;
+export const SHORT = 480;
 export type CardProps = {
   m: Memo;
   past?: string;
@@ -37,6 +40,8 @@ export type CardProps = {
   back?: () => void;
   remove: () => void;
   changed: (m: Memo) => void;
+  /** 체크박스를 누른 뒤(되돌리기 기록용). */
+  checked?: (block: string) => void;
   edit?: () => void;
   start?: number;
   split?: () => void;
@@ -55,6 +60,7 @@ export function NoAi(props: { size?: number }) {
 export function Card({
   m,
   changed,
+  checked,
   edit,
   start,
   selected,
@@ -90,6 +96,39 @@ export function Card({
   const self = useRef<HTMLElement>(null);
   // 편집을 마쳤는데 글이 정한 높이보다 길어졌으면, 높이를 글에 맞춘다(안에서 스크롤되지 않게).
   const wasEditing = useRef(false);
+  // 안에서 스크롤하던 긴 메모는 편집할 때도 그 높이를 지킨다. 편집을 시작하는 순간에만 잰다.
+  const long = useRef(false);
+  const scrolled = useRef(0);
+  const seen = useRef<number>();
+  if (seen.current !== start) {
+    seen.current = start;
+    const body = start ? self.current?.querySelector(".memo-body") : undefined;
+    if (start) long.current = !!body && m.h != null && m.h >= SHORT && body.scrollHeight > LONG;
+    if (start) scrolled.current = body?.scrollTop ?? 0;
+  }
+  // 긴 메모를 내려 보다가 편집을 시작하면 보던 자리에 둔다(편집기가 뜨며 맨 위로 가는 것을 되돌린다).
+  useEffect(() => {
+    const top = scrolled.current;
+    const body = self.current?.querySelector(".memo-body");
+    if (!start || !long.current || !top || !body) return;
+    let frame = 0;
+    let held = 0;
+    const stop = () => cancelAnimationFrame(frame);
+    const hold = () => {
+      if (body.querySelector(".bn-editor") && body.scrollHeight > top) {
+        body.scrollTop = top;
+        held++;
+      }
+      if (held < 15) frame = requestAnimationFrame(hold);
+    };
+    hold();
+    const names = ["wheel", "pointerdown", "keydown"];
+    names.forEach((n) => addEventListener(n, stop, true));
+    return () => {
+      stop();
+      names.forEach((n) => removeEventListener(n, stop, true));
+    };
+  }, [start]);
   useEffect(() => {
     if (start) {
       wasEditing.current = true;
@@ -99,7 +138,10 @@ export function Card({
     wasEditing.current = false;
     const frame = requestAnimationFrame(() => {
       const body = self.current?.querySelector<HTMLElement>(".memo-body");
-      if (!m.editLock && m.h != null && body && body.scrollHeight > body.clientHeight + 2) patch({ h: null });
+      if (m.editLock || m.h == null || !body || body.scrollHeight <= body.clientHeight + 2) return;
+      // 다 보이게 늘리되, 아주 긴 글은 정한 높이에 두고 안에서 스크롤한다.
+      if (body.scrollHeight <= LONG) patch({ h: null });
+      else if (m.h < SHORT) patch({ h: SHORT });
     });
     return () => cancelAnimationFrame(frame);
   }, [start]);
@@ -130,6 +172,7 @@ export function Card({
     if (m.editLock) return blocked();
     const b = toggle(m.blocks, id);
     changed(await api.save(m, b, markdown(b, m.md)));
+    checked?.(id);
   }
   return (
     <article
@@ -147,14 +190,14 @@ export function Card({
         }
       }}
       data-color={m.color}
-      className={start ? "edit" : ""}
+      className={start ? (long.current ? "edit long" : "edit") : ""}
       style={{
         left: m.x,
         top: m.y,
         width: m.w,
         // 편집 중에는 정한 높이를 최소로 두고 글만큼 늘어난다(코드 블록이 메모 밖으로 넘치지 않게).
-        height: start ? undefined : (m.h ?? undefined),
-        minHeight: start && m.h ? m.h : undefined,
+        height: start && !long.current ? undefined : (m.h ?? undefined),
+        minHeight: start && !long.current && m.h ? m.h : undefined,
         zIndex: start ? 99999 : m.z,
         background: "var(--memo-" + m.color + ")",
         color: "var(--memo-" + m.color + "-ink)",

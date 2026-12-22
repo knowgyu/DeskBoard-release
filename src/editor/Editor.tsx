@@ -176,8 +176,17 @@ export default function Editor({
     e.stopPropagation();
     void api.imageBlob(memo.id, url).then(copyImage);
   }
+  /** 파일은 글 안에 넣을 수 없다. 판이 옆에 파일 메모로 놓는다(그림 파일만이면 글 안에 넣는다). */
+  function paste(e: React.ClipboardEvent) {
+    const files = Array.from(e.clipboardData.files);
+    if (e.clipboardData.getData("text/plain") || files.every((f) => f.type.startsWith("image/"))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const alone = window.dispatchEvent(new CustomEvent("deskboard:files", { detail: memo.id, cancelable: true }));
+    if (alone) window.alert("파일은 판에 붙여 주세요.");
+  }
   return (
-    <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy}>
+    <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy} onPasteCapture={paste}>
     <BlockNoteView
       editor={editor}
       theme={

@@ -177,6 +177,9 @@ article {
   user-select: text;
   overflow: visible;
 }
+.edit.long .memo-body {
+  overflow: auto;
+}
 .memo-body :is(h1, h2, h3) {
   font: 600 16px/22px var(--font-sans);
   margin: 0 0 var(--space-2);

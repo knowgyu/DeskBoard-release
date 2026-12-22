@@ -122,6 +122,8 @@ import { pasteKind, sheetCells, sheetWidth } from "../board/paste";
 import { Home, Plus, Keyboard } from "lucide-react";
 import type { Layout } from "../model";
 type Patch = { id: string } & Partial<Layout>;
+import { LONG, SHORT } from "../memo/Card";
+import { markdown, toggle } from "../memo/render";
 import { Schedule, dropTime, titleOf } from "./Schedule";
 import { Idle } from "./Idle";
 import { nextActions, type Offer } from "../memo/plan";
@@ -426,11 +428,15 @@ export function Board() {
     else (document.activeElement as HTMLElement | null)?.blur();
   }
   const cursor = useRef(0);
-  async function go(date?: string, id?: string) {
-    edit(undefined);
-    select([]);
+  /** 판이 통째로 바뀌면(하루 넘기기, 복원) 전에 하던 일은 되돌릴 수 없다. */
+  function forget() {
     history.current = undoStack(redo);
     redo.current = [];
+  }
+  async function go(date?: string, id?: string) {
+    // 되돌리기 기록은 그대로 둔다: 메모를 지우고 지난 판을 보고 와도 Ctrl+Z로 되살린다.
+    edit(undefined);
+    select([]);
     const d = await load(date);
     const m = d.memos.find((m) => m.id === id);
     if (m) {
@@ -442,6 +448,7 @@ export function Board() {
   }
   async function action(op: string, date = "", id?: string) {
     await api.archive(op, date, id);
+    if (op !== "bring") forget();
     configure(false);
     await go();
     calendar(await api.calendar());
@@ -455,6 +462,7 @@ export function Board() {
       ),
       api.on("day_changed", () => {
         roll(true);
+        forget();
         go();
         setTimeout(() => roll(false), 800);
       }),
@@ -621,10 +629,14 @@ export function Board() {
   async function files(paths: string[], at: Point) {
     const a = { ...at };
     let bad = 0;
+    const ids: string[] = [];
     for (const path of paths) {
-      const m = await create(a, "file", path).catch(() => void bad++);
-      if (m) a.x += m.w + 24;
+      const m = await create(a, "file", path, false, false).catch(() => void bad++);
+      if (!m) continue;
+      ids.push(m.id);
+      a.x += m.w + 24;
     }
+    placed(ids);
     if (bad) say(bad === paths.length ? "넣을 수 없어요 · 폴더나 없는 파일이에요" : `${bad}개는 넣지 못했어요 · 폴더나 없는 파일이에요`);
     return paths.length - bad;
   }
@@ -639,6 +651,8 @@ export function Board() {
     await api.layout([{ id: m.id, w }]);
     markTouched();
     set((d) => d && { ...d, memos: [...d.memos, { ...m, w }] });
+    placed([m.id]);
+    shorten(m.id);
   }
   function view(next: Day["view"], save = true) {
     set((d) => d && { ...d, view: next });
@@ -704,7 +718,7 @@ export function Board() {
         },
     );
   }
-  async function create(at: Point, kind = "text", payload?: unknown, todo = false) {
+  async function create(at: Point, kind = "text", payload?: unknown, todo = false, record = true) {
     if (past) throw Error();
     markTouched();
     const start = performance.now();
@@ -714,9 +728,22 @@ export function Board() {
       m = await api.save(m, blocks, "- [ ] ");
     }
     set((d) => d && { ...d, memos: [...d.memos, m] });
-    if (payload && kind === "text") propose(m);
+    if (record) placed([m.id]);
+    if (payload && kind === "text") {
+      propose(m);
+      shorten(m.id);
+    }
     if (payload === undefined) edit({ id: m.id, start });
     return m;
+  }
+  /** 붙인 글이 아주 길면 메모 높이를 멈추고 안에서 스크롤한다. */
+  function shorten(id: string) {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>('article[data-id="' + CSS.escape(id) + '"]');
+        if (el && el.offsetHeight > LONG) void patch([{ id, h: SHORT }]);
+      }),
+    );
   }
   async function patch(changes: Patch[]) {
     if (!past) markTouched();
@@ -799,24 +826,46 @@ export function Board() {
   async function renameGroup(gid: string, title: string) {
     await saveGroups((day!.groups ?? []).map((g) => (g.id === gid ? { ...g, title } : g)));
   }
+  async function gone(ids: string[]) {
+    guard(ids);
+    // 그 사이 따로 지운 메모는 건너뛴다.
+    const here = ids.filter((id) => latest.current?.memos.some((m) => m.id === id));
+    for (const id of here) await api.remove(id);
+    set((d) => d && { ...d, memos: d.memos.filter((m) => !here.includes(m.id)) });
+  }
+  async function revive(ids: string[]) {
+    for (const id of ids) await api.restore(id);
+    set(await load());
+  }
+  /** 새로 놓은 메모들(새 메모, 붙여넣기, 파일)을 되돌리기 한 번으로 뺄 수 있게 한다. */
+  function placed(ids: string[]) {
+    if (!ids.length) return;
+    history.current.push(
+      reversible(
+        () => revive(ids),
+        async () => {
+          await gone(ids);
+          say("방금 넣은 메모를 뺐어요 · Ctrl+Y로 되살려요");
+        },
+      ),
+    );
+  }
+  /** 체크박스를 누른 것도 되돌린다. 그 사이 글을 고쳤어도 그 줄만 다시 바꾼다. */
+  function checked(memo: string, block: string) {
+    const flip = async () => {
+      const m = latest.current?.memos.find((x) => x.id === memo);
+      if (!m?.blocks) return;
+      guard([memo]);
+      const b = toggle(m.blocks, block);
+      changed(await api.save(m, b, markdown(b, m.md)));
+    };
+    history.current.push(reversible(flip, flip));
+  }
   async function remove(ids: string[]) {
     ids = writable(ids);
     if (!ids.length) return lockedNotice();
-    const gone = async () => {
-      guard(ids);
-      for (const id of ids) await api.remove(id);
-      set(
-        (d) =>
-          d && { ...d, memos: d.memos.filter((m) => !ids.includes(m.id)) },
-      );
-    };
-    await gone();
-    history.current.push(
-      reversible(gone, async () => {
-        for (const id of ids) await api.restore(id);
-        set(await load());
-      }),
-    );
+    await gone(ids);
+    history.current.push(reversible(() => gone(ids), () => revive(ids)));
     select([]);
   }
   async function duplicate(ids: string[]) {
@@ -1092,6 +1141,7 @@ export function Board() {
           markTouched();
           set((d) => d && { ...d, memos: [...d.memos, slide] });
           select([slide.id]);
+          placed([slide.id]);
           say(`PowerPoint 슬라이드 ${slide.slides ?? 1}장을 보관했어요`);
           return;
         }
@@ -1112,6 +1162,7 @@ export function Board() {
         markTouched();
         const m = await api.createImage(a, image);
         set((d) => d && { ...d, memos: [...d.memos, m] });
+        placed([m.id]);
         return;
       }
       if (!t) return void (some && say("붙일 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요"));
@@ -1152,10 +1203,21 @@ export function Board() {
         zoom(z * Math.exp(-e.deltaY * 0.002), e.clientX, e.clientY);
       else view({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY });
     }
+    /** 쓰고 있는 메모에 파일을 붙이면 그 메모 옆에 파일 메모로 놓는다. */
+    async function beside(e: Event) {
+      const m = day!.memos.find((m) => m.id === (e as CustomEvent<string>).detail);
+      if (!m || past) return;
+      e.preventDefault();
+      const paths = await api.clipboardFiles().catch(() => []);
+      if (paths.length) await files(paths, clear({ x: m.x + m.w + 24, y: m.y }));
+      else say("붙일 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요");
+    }
+    addEventListener("deskboard:files", beside);
     addEventListener("keydown", key);
     addEventListener("paste", paste);
     addEventListener("wheel", wheel, { passive: false });
     return () => {
+      removeEventListener("deskboard:files", beside);
       removeEventListener("keydown", key);
       removeEventListener("paste", paste);
       removeEventListener("wheel", wheel);
@@ -1815,6 +1877,7 @@ export function Board() {
               start={editing?.id === m.id ? editing.start : undefined}
               edit={() => edit({ id: m.id, start: performance.now() })}
               changed={changed}
+              checked={(block) => checked(m.id, block)}
               join={
                 !past && selected.length > 1 && selected.includes(m.id)
                   ? () => group(selected)
