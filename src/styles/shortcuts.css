@@ -1,0 +1,60 @@
+/* 단축키 안내 */
+/* Ctrl+/ 단축키 안내 */
+.shortcuts-back {
+  position: fixed;
+  inset: 0;
+  z-index: 100002;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  animation: appear var(--dur-fast) var(--ease-out);
+}
+.shortcuts {
+  position: relative;
+  width: min(880px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  padding: var(--space-4) var(--space-5, 24px);
+  box-shadow: var(--shadow-pop);
+}
+.shortcuts .head {
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+.shortcuts .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--space-4) var(--space-5, 24px);
+}
+.shortcuts h3 {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-muted);
+}
+.shortcuts dl {
+  margin: 0;
+}
+.shortcuts dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.shortcuts dt {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.shortcuts dd {
+  margin: 0;
+  color: var(--ink-muted);
+  text-align: right;
+}
+.shortcuts kbd {
+  font: 500 12px/18px var(--font-sans);
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}

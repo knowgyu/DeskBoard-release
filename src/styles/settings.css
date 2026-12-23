@@ -1,0 +1,215 @@
+/* 설정과 자리 비움 */
+header button.update-ready {
+  position: relative;
+  color: var(--accent-text);
+}
+header button.update-ready::after {
+  content: "";
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+  background: var(--accent);
+}
+.settings {
+  background: var(--surface-sunken);
+}
+.settings .head {
+  position: sticky;
+  top: calc(-1 * var(--space-4));
+  z-index: 1;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-3) var(--space-3) var(--space-1) var(--space-4);
+  background: var(--surface-sunken);
+}
+.settings h3 {
+  margin: var(--space-2) var(--space-1) calc(-1 * var(--space-2));
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.settings .card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.settings .card > * + * {
+  border-top: 1px solid var(--hairline);
+}
+.settings .card > .row,
+.settings details > :is(.row, .confirm, .fields) {
+  padding: var(--space-2) var(--space-3);
+}
+.settings .card > .row,
+.settings summary {
+  min-height: 44px;
+}
+.settings .row {
+  gap: var(--space-3);
+}
+.settings .row > :first-child:not(:only-child) {
+  min-width: 0;
+}
+.settings .row > :is(button, .seg, .range, select, input) {
+  flex: none;
+}
+.settings .name {
+  display: block;
+}
+.settings small {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.settings .row small {
+  display: block;
+}
+.settings small.on::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.settings summary {
+  cursor: pointer;
+  list-style: none;
+}
+.settings summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--space-2);
+  border: solid var(--ink-muted);
+  border-width: 0 1.75px 1.75px 0;
+  transform: rotate(-45deg);
+}
+.settings details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.settings summary:hover {
+  background: var(--surface-hover);
+}
+.settings summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.settings .fields {
+  display: grid;
+  gap: var(--space-3);
+}
+.settings .range {
+  display: flex;
+  gap: var(--space-1);
+}
+.seg {
+  display: flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline);
+  font-weight: 600;
+}
+.seg button {
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+button.btn {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+button:is(.btn, .primary):disabled {
+  opacity: 0.55;
+}
+.settings input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ink-faint);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.settings input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.settings input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+.settings input[type="checkbox"]:checked::after {
+  transform: translateX(14px);
+  background: var(--accent-ink);
+}
+.settings label.col {
+  display: grid;
+  gap: var(--space-1);
+}
+.settings textarea {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+}
+.settings :is(textarea, select, input:not([type="checkbox"])) {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+.settings .model-picker,
+.settings .model-picker select {
+  flex: 1;
+  min-width: 0;
+}
+body:has(.idle) :is(header, .panel) {
+  backdrop-filter: none;
+}
+
+.settings .ai-detail {
+  color: var(--ink-muted);
+}
+.settings .ai-detail code,
+.settings .ai-detail p {
+  display: block;
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.settings .confirm {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.settings .confirm .row {
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+}

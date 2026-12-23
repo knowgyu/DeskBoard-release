@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lanes, titleOf } from "./Schedule";
+import { titleOf } from "../desk/slots";
+import { lanes } from "./Schedule";
 import { bytes, since } from "../memo/Card";
 
 describe("시간표", () => {

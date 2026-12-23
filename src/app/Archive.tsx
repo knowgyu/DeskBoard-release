@@ -3,7 +3,7 @@ import type { Calendar, Hit } from "../ipc";
 import { ChevronLeft, ChevronRight, CalendarDays, ChevronUp, ChevronDown } from "lucide-react";
 import { Resizer, useWidth } from "./Resizer";
 import type { Day } from "../model";
-import { dayName, dayText } from "./dates";
+import { dayName, dayText } from "../dates";
 export function Archive({
   data,
   day,

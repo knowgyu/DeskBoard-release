@@ -1,0 +1,151 @@
+/* 시간표 */
+.schedule {
+  right: 16px;
+  width: 224px;
+  padding: var(--space-3);
+}
+.schedule .row {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-radius: var(--radius-pill);
+}
+/* 스크롤하면 머리줄 위 여백으로 칸이 비치지 않게 덮는다. */
+.schedule:not(.mini) .row::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--space-3)) 0 50%;
+  background: var(--surface);
+}
+.schedule .row button {
+  flex: 1;
+}
+.schedule.mini .row {
+  background: none;
+}
+.hours {
+  position: relative;
+  margin-top: var(--space-3);
+}
+.tick {
+  height: var(--row, 28px);
+  cursor: crosshair;
+  border-top: 1px solid var(--hairline);
+  color: var(--ink-muted);
+}
+/* 30분 선은 일정을 넣으려고 마우스를 올렸을 때만 보인다. */
+.tick:nth-child(even) {
+  border-top: 1px dashed transparent;
+}
+.hours:hover .tick:nth-child(even) {
+  border-top-color: var(--hairline);
+}
+.schedule .day {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-3) var(--space-1) 0;
+  color: var(--ink-muted);
+}
+.schedule .day b {
+  color: var(--ink);
+}
+.schedule .day span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hours .past {
+  position: absolute;
+  top: 0;
+  left: 44px;
+  right: 0;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  pointer-events: none;
+}
+.tick.over {
+  outline: 1px dashed var(--accent);
+}
+.slot {
+  position: absolute;
+  left: 50px;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-radius: var(--radius-control);
+  padding-left: 10px;
+  cursor: grab;
+  overflow: hidden;
+}
+.slot span {
+  padding-top: 6px;
+  padding-right: 8px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot span small {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.slot span small.at {
+  display: inline;
+  margin-right: 5px;
+}
+.slot .tools {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  border-radius: var(--radius-control);
+  background: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+.slot:is(:hover, :focus-within) .tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.slot input {
+  min-width: 0;
+  width: 100%;
+  background: none;
+  border: 0;
+  height: 28px;
+}
+.slot i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 28px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--now);
+  pointer-events: none;
+}
+.now b {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--now-text);
+  color: var(--accent-ink);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

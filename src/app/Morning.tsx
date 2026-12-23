@@ -13,14 +13,6 @@ const short = (d: string) => {
   const [, m, day] = d.split("-");
   return `${+m}/${+day}`;
 };
-const min = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
-const hhmm = (n: number) => `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
-/** 시간표에서 from(분)부터 to(분)까지 30분 단위로 길이 len이 비어 있는 첫 시각. */
-export function freeSlot(rows: { start: string; end: string }[], from: number, to: number, len = 60) {
-  for (let t = Math.ceil(from / 30) * 30; t + len <= to; t += 30) {
-    if (!rows.some((r) => min(r.start) < t + len && t < min(r.end))) return { start: hhmm(t), end: hhmm(t + len) };
-  }
-}
 
 /** 지난주 돌아보기 메모 본문. 체크박스가 아닌 목록이라 할 일 기록에 다시 잡히지 않는다. */
 export function weekNote(w: NonNullable<Data["week"]>, summary?: string) {

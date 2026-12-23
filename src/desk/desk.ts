@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Calendar, type Prefs } from "../ipc";
+import { centered } from "../board/view";
+import type { Day, Layout, Memo, Point } from "../model";
+import { load } from "./load";
+import { createHistory } from "./undo";
+
+export type Patch = { id: string } & Partial<Layout>;
+/** 판의 상태와, 모든 기능이 같이 쓰는 기본 동작. 기능은 Board.tsx가 아니라 이것을 받아 쓴다. */
+export type Desk = ReturnType<typeof useDesk>;
+
+export const LOCKED = "편집 잠금을 먼저 풀어 주세요";
+
+export function useDesk() {
+  const [prefs, setPrefs] = useState<Prefs>();
+  const [day, set] = useState<Day>();
+  const [cal, setCal] = useState<Calendar>({ days: [], backups: [], undo: false });
+  const [selected, select] = useState<string[]>([]);
+  const [editing, edit] = useState<{ id: string; start: number }>();
+  const [said, setSaid] = useState("");
+  const [flash, roll] = useState(false);
+  // 하루 넘기기 되살리기 버튼은 오늘 판을 한 번 고치면 숨긴다(#10).
+  const [touched, touch] = useState(false);
+  const past = !!day && day.day !== day.today;
+  /** 기다렸다 이어지는 일(저장 뒤, 되돌리기)은 그릴 때의 day가 아니라 이것을 본다. */
+  const latest = useRef(day);
+  latest.current = day;
+  const history = useRef(createHistory()).current;
+  /** 마지막 마우스 자리. 붙여넣기가 여기에 놓는다. */
+  const mouse = useRef({ x: innerWidth / 2, y: innerHeight / 2 });
+  /** 글이 바뀐 메모를 알려 받을 곳(다음 행동 제안). */
+  const written = useRef<(m: Memo) => void>();
+  const sayTimer = useRef<number>();
+
+  /** 잠깐 뜨는 한 줄 안내(복사했어요 등). */
+  function say(t: string) {
+    setSaid(t);
+    clearTimeout(sayTimer.current);
+    sayTimer.current = window.setTimeout(() => setSaid(""), 1600);
+  }
+
+  // ---------- 편집 잠금 ----------
+  function writable(ids: string[]) {
+    const locked = new Set(latest.current?.memos.filter((m) => m.editLock).map((m) => m.id));
+    return ids.filter((id) => !locked.has(id));
+  }
+  function guard(ids: string[]) {
+    if (writable(ids).length !== ids.length) throw new Error(LOCKED);
+  }
+
+  // ---------- 메모 바꾸기 ----------
+  const markTouched = () => {
+    if (touched || !day) return;
+    localStorage.setItem("touched:" + day.today, "1");
+    touch(true);
+  };
+  const find = (id: string) => latest.current?.memos.find((m) => m.id === id);
+  const add = (...ms: Memo[]) => set((d) => d && { ...d, memos: [...d.memos, ...ms] });
+  const drop = (ids: string[]) => set((d) => d && { ...d, memos: d.memos.filter((m) => !ids.includes(m.id)) });
+  /** 화면만 바꾼다. 저장까지 하려면 patch. */
+  function show(changes: Patch[]) {
+    const byId = new Map(changes.map((c) => [c.id, c]));
+    set((d) => d && { ...d, memos: d.memos.map((m) => (byId.has(m.id) ? { ...m, ...byId.get(m.id) } : m)) });
+  }
+  async function patch(changes: Patch[]) {
+    if (!past) markTouched();
+    await api.layout(changes);
+    show(changes);
+  }
+  /** 글이 바뀌었을 때: 글만 바꿔 넣는다. 편집기는 편집을 시작할 때의 메모를 들고 있어서,
+   *  자리·크기까지 덮으면 편집 중에 늘린 폭이 저장 때마다 옛 폭으로 돌아갔다가 다시 늘어난다. */
+  function changed(m: Memo) {
+    markTouched();
+    written.current?.(m);
+    const { id, blocks, md, md_changed, edited, kind, url, file, locked, lockedBy } = m;
+    const text = { blocks, md, md_changed, edited, kind, url, file, locked, lockedBy };
+    set((d) => d && { ...d, memos: d.memos.map((o) => (o.id === id ? { ...o, ...text } : o)) });
+  }
+  /** 메모 글을 통째로 바꾸고 되돌리기에 적는다. */
+  async function rewrite(m: Memo, blocks: Memo["blocks"], md: string) {
+    const write = async (b: Memo["blocks"], text: string) => changed(await api.save(find(m.id)!, b, text));
+    const before = { blocks: m.blocks, md: m.md };
+    changed(await api.save(m, blocks, md));
+    history.record(
+      () => write(blocks, md),
+      () => write(before.blocks, before.md),
+    );
+  }
+
+  // ---------- 보기 ----------
+  const v = day?.view ?? { x: 0, y: 0, zoom: 1 };
+  const z = v.zoom;
+  /** 화면 좌표 → 판 좌표. */
+  const point = (x: number, y: number) => ({ x: (x - v.x) / z, y: (y - v.y) / z });
+  function view(next: Day["view"], save = true) {
+    set((d) => d && { ...d, view: next });
+    if (save && !past) api.view(next);
+  }
+  function zoom(n: number, x = innerWidth / 2, y = innerHeight / 2) {
+    n = Math.min(2, Math.max(0.25, n));
+    const at = point(x, y);
+    view({ x: x - at.x * n, y: y - at.y * n, zoom: n });
+  }
+  /** 같은 자리에 이미 메모가 있으면 오른쪽 아래로 28px씩 비킨 자리. */
+  function clear(p: Point, tries = 40) {
+    const taken = () =>
+      latest.current?.memos.some((m) => !m.torn && Math.abs(m.x - p.x) < 8 && Math.abs(m.y - p.y) < 8);
+    for (let i = 0; i < tries && taken(); i++) p = { x: p.x + 28, y: p.y + 28 };
+    return p;
+  }
+  /** Ctrl+N·"새 메모" 자리: 화면 가운데. 그 자리에 이미 메모가 있으면 비켜서
+   *  이어서 쓴 메모가 앞 메모를 통째로 덮지 않게 한다(#11). 더블클릭 자리는 건드리지 않는다. */
+  const middle = () => clear(point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z), 8);
+  function reveal(d: Day, m: Memo) {
+    if (!m.group || !d.groups?.some((g) => g.id === m.group && g.collapsed)) return;
+    d.groups = d.groups.map((g) => (g.id === m.group ? { ...g, collapsed: false } : g));
+    if (d.day === d.today) void api.groups(d.groups);
+  }
+  /** 메모를 가운데로 보이고 잠깐 반짝인다. */
+  function focus(id: string, alarm = false) {
+    set((d) => {
+      const m = d?.memos.find((m) => m.id === id);
+      return !d || !m || m.torn ? d : { ...d, view: centered(m) };
+    });
+    requestAnimationFrame(() => {
+      const el =
+        document.querySelector('[data-id="' + CSS.escape(id) + '"]') ??
+        document.querySelector('[data-slot="' + CSS.escape(id) + '"]');
+      el?.classList.add("ringing");
+      setTimeout(() => el?.classList.remove("ringing"), alarm ? 10000 : 800);
+    });
+  }
+  function glow(ids: string[]) {
+    select(ids);
+    setTimeout(() => select([]), 600);
+  }
+
+  // ---------- 날 옮기기 ----------
+  async function go(date?: string, id?: string) {
+    // 되돌리기 기록은 그대로 둔다: 메모를 지우고 지난 판을 보고 와도 Ctrl+Z로 되살린다.
+    edit(undefined);
+    select([]);
+    const d = await load(date);
+    const m = d.memos.find((m) => m.id === id);
+    if (m) {
+      reveal(d, m);
+      d.view = centered(m);
+      select([m.id]);
+    }
+    set(d);
+  }
+  const refresh = async () => set(await load());
+  const calendar = async () => setCal(await api.calendar());
+  async function reload() {
+    await refresh();
+    await calendar();
+  }
+
+  useEffect(() => {
+    if (day) touch(localStorage.getItem("touched:" + day.today) === "1");
+  }, [day?.today]);
+  useEffect(() => {
+    api.prefs().then(setPrefs);
+    void refresh();
+    const events = [
+      api.on<Memo>("memo_changed", (m) =>
+        set((d) => (d && d.day === d.today ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) } : d)),
+      ),
+      api.on<Prefs>("preferences", setPrefs),
+      api.on<{ id: string; memo: string | null }>("alarm", (e) => focus(e.memo ?? e.id, true)),
+      api.on("day_changed", () => {
+        roll(true);
+        // 판이 통째로 바뀌면 전에 하던 일은 되돌릴 수 없다.
+        history.forget();
+        void go();
+        setTimeout(() => roll(false), 800);
+      }),
+      api.on<string>("store_error", (msg) => Promise.reject(msg)),
+    ];
+    return () => events.forEach((p) => p.then((off) => off()));
+  }, []);
+  // 아무것도 안 쓰고 편집을 끝낸 새 메모는 남기지 않는다(#4). 편집기 저장이 끝난 뒤에 본다.
+  const wasEditing = useRef<string>();
+  useEffect(() => {
+    const prev = wasEditing.current;
+    wasEditing.current = editing?.id;
+    if (!prev || prev === editing?.id) return;
+    const t = setTimeout(() => {
+      const m = find(prev);
+      if (!m || m.kind !== "text" || m.editLock || m.pinned || m.torn || m.alarm) return;
+      if (m.md.replace(/^\s*[-*+] \[[ xX]?\]\s*$/gm, "").trim()) return;
+      if (latest.current?.day !== latest.current?.today) return;
+      api.remove(prev).then(() => drop([prev]));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [editing?.id]);
+
+  return {
+    prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, flash, touched, markTouched,
+    selected, select, editing, edit, said, say,
+    writable, guard, find, add, drop, show, patch, changed, rewrite,
+    v, z, point, view, zoom, clear, middle, reveal, focus, glow,
+    go, refresh, reload,
+  };
+}

@@ -1,0 +1,125 @@
+/* 공통 요소와 머리줄 */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  user-select: none;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+  border-radius: var(--radius-control);
+  padding: 0;
+  min-width: 28px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+button:focus-visible,
+input:focus-visible,
+.edit {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+svg.lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+  flex: none;
+}
+header,
+.title,
+.search,
+.memo-meta,
+.task,
+.corners {
+  display: flex;
+  align-items: center;
+}
+header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 100001;
+  height: 48px;
+  background: var(--panel);
+  backdrop-filter: blur(var(--blur-panel));
+  border-bottom: 1px solid var(--hairline);
+}
+.title {
+  flex: 1;
+  height: 100%;
+  padding-left: var(--space-4);
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.title span {
+  margin-left: var(--space-4);
+  color: var(--ink-muted);
+}
+[data-theme="dark"] .title span {
+  font-family: var(--font-mono);
+}
+.search {
+  width: 220px;
+  height: 32px;
+  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-pill);
+  color: var(--ink-muted);
+}
+header button {
+  width: 46px;
+  height: 48px;
+  border-radius: 0;
+}
+header svg.lucide {
+  width: 18px;
+  height: 18px;
+}
+.search-toggle {
+  display: none;
+}
+@media (max-width: 720px) {
+  .search {
+    display: none;
+  }
+  .search-toggle {
+    display: flex;
+  }
+  /* 머리줄 아래 한 줄로 펼친다. 날짜와 창 단추를 가리지 않는다(#6). */
+  .search.open {
+    display: flex;
+    position: fixed;
+    top: 56px;
+    left: var(--space-3);
+    right: var(--space-3);
+    width: auto;
+    z-index: 100002;
+    box-shadow: var(--shadow-panel);
+    background: var(--panel);
+    border: 1px solid var(--hairline);
+  }
+}

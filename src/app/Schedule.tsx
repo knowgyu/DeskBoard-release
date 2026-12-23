@@ -1,33 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { duration } from "./motion";
-import { dayText, inText, planDays } from "./dates";
+import { dayText, inText, planDays } from "../dates";
 import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";
 import type { Day, Memo, Slot } from "../model";
+import { titleOf } from "../desk/slots";
+import { onSlotsChanged, slotsChanged } from "../signals";
 import { Resizer, useWidth } from "./Resizer";
-/** 30분 한 칸의 높이(px). 시간표에서 Ctrl+휠로 바꾼다. */
-const rowOf = (grid: Element) =>
-  parseFloat(getComputedStyle(grid).getPropertyValue("--row")) || 28;
 export const hh = (min: number) =>
   String(Math.floor(min / 60)).padStart(2, "0") +
   ":" +
   String(min % 60).padStart(2, "0");
 const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
-/** 메모 첫 줄에서 Markdown 기호(#, - [ ], 1. 등)를 뺀 일정 제목. */
-export function titleOf(md: string) {
-  // 표 줄은 칸만 남긴다. 빈 줄과 표의 구분선은 건너뛴다.
-  const cells = (l: string) =>
-    /^\s*\|/.test(l) ? l.split(/(?<!\\)\|/).map((c) => c.trim()).filter((c) => c && !/^:?-+:?$/.test(c)).join(" · ") : l;
-  const line = md.split("\n").map(cells).find((l) => l.trim()) ?? "";
-  return line
-    .trim()
-    .replace(/^#{1,6}\s+/, "")
-    .replace(/^>\s*/, "")
-    .replace(/^([-*+]|\d+\.)\s+/, "")
-    .replace(/^\[[ xX]\]\s*/, "")
-    .replace(/[*_~`]/g, "")
-    .slice(0, 80);
-}
 /** 겹치는 일정은 나란히 놓는다: 일정마다 [몇 번째 줄, 그 묶음의 줄 수]. */
 export function lanes(rows: { id: string; start: string; end: string }[]) {
   const sorted = [...rows].sort(
@@ -55,23 +39,6 @@ export function lanes(rows: { id: string; start: string; end: string }[]) {
   }
   close();
   return out;
-}
-export function dropTime(x: number, y: number, memo?: Memo) {
-  const grid = document.querySelector<HTMLElement>(".hours");
-  if (!grid) return false;
-  const r = grid.getBoundingClientRect();
-  const active =
-    x >= r.left &&
-    x < r.right &&
-    y >= Math.max(104, r.top) &&
-    y < Math.min(innerHeight - 80, r.bottom);
-  const index = Math.floor((y - r.top) / rowOf(grid));
-  grid.querySelectorAll(".over").forEach((n) => n.classList.remove("over"));
-  if (!active) return false;
-  if (!memo) grid.querySelectorAll(".tick")[index]?.classList.add("over");
-  else
-    grid.dispatchEvent(new CustomEvent("addslot", { detail: { index, memo } }));
-  return true;
 }
 export function Schedule({
   day,
@@ -138,7 +105,7 @@ export function Schedule({
     api.slots(d, rows).then(() => {
       if (missed.current && n === edits.current) {
         missed.current = false;
-        window.dispatchEvent(new Event("deskboard:slots"));
+        slotsChanged();
       }
     });
   }
@@ -175,11 +142,11 @@ export function Schedule({
     };
     load();
     const off = api.on("slots_changed", load);
-    window.addEventListener("deskboard:slots", load);
+    const stop = onSlotsChanged(load);
     return () => {
       active = false;
       off.then((f) => f());
-      window.removeEventListener("deskboard:slots", load);
+      stop();
     };
   }, [d]);
   useEffect(() => {

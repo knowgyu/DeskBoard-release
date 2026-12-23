@@ -1,6 +1,6 @@
 // FR-70: 메모 글에서 날짜·시각·마감·목록을 찾아 "다음에 할 일"을 제안한다.
 // AI를 쓰지 않는다. 기기 안에서만 돈다.
-import { planDays } from "../app/dates";
+import { planDays } from "../dates";
 import { times } from "./time";
 
 export type When = { day: string; min?: number; deadline: boolean };

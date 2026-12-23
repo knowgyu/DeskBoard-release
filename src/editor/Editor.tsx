@@ -15,7 +15,8 @@ import "@blocknote/mantine/style.css";
 import type { Block, Memo } from "../model";
 import { api } from "../ipc";
 import { lines } from "./Entry";
-import { copyImage } from "../app/clip";
+import { copyImage } from "../memo/clip";
+import { pasteBeside } from "../signals";
 
 import "./editor.css";
 const keys = [
@@ -182,8 +183,7 @@ export default function Editor({
     if (e.clipboardData.getData("text/plain") || files.every((f) => f.type.startsWith("image/"))) return;
     e.preventDefault();
     e.stopPropagation();
-    const alone = window.dispatchEvent(new CustomEvent("deskboard:files", { detail: memo.id, cancelable: true }));
-    if (alone) window.alert("파일은 판에 붙여 주세요.");
+    if (!pasteBeside(memo.id)) window.alert("파일은 판에 붙여 주세요.");
   }
   return (
     <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy} onPasteCapture={paste}>

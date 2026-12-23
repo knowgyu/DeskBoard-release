@@ -1,0 +1,267 @@
+/* 위쪽 띠(AI, 놓친 알림, 아침 확인)와 다음 행동 제안 */
+.offer {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-pop);
+  animation: appear var(--dur-base) var(--ease-out);
+  background: var(--band);
+  color: var(--band-ink);
+  border-radius: var(--radius-pill);
+  z-index: 12;
+}
+.offer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: inherit;
+}
+.offer button:hover {
+  background: color-mix(in srgb, var(--band-ink) 12%, transparent);
+}
+.offer .chip svg {
+  color: var(--band-spark);
+}
+
+/* AI suggestion band (design-system: SuggestionBand) */
+.band-wrap {
+  position: fixed;
+  z-index: 40;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  max-width: calc(100vw - 32px);
+}
+.band {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  max-width: 520px;
+  padding: 0 6px 0 18px;
+  border-radius: var(--radius-pill);
+  background: var(--band);
+  color: var(--band-ink);
+  box-shadow: var(--shadow-pop);
+  white-space: nowrap;
+  animation: appear var(--dur-base) var(--ease-out);
+}
+.band .spark {
+  color: var(--band-spark);
+  flex: none;
+}
+.band .go {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.band .x {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: inherit;
+  opacity: 0.8;
+}
+.band-list {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+  padding: var(--space-2);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop);
+  animation: appear var(--dur-base) var(--ease-out);
+}
+.band-list .hd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 12px;
+}
+.band-list .hd .sp {
+  flex: 1;
+}
+.band-list .hd button:not(.no) {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.band-list .spark-ink {
+  color: var(--accent-text);
+  flex: none;
+}
+.band-list .ln {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+}
+.band-list .ln:hover {
+  background: var(--surface-hover);
+}
+.band-list .ln p {
+  flex: 1;
+  margin: 0;
+}
+.band-list .ln small {
+  display: block;
+  color: var(--ink-muted);
+}
+.band-list .kind {
+  flex: none;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-hover);
+  color: var(--ink-muted);
+}
+.band-list .ok {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.band-list .no {
+  color: var(--ink-muted);
+}
+.band-list :is(.err, .note) {
+  margin: var(--space-2) 12px;
+  color: var(--ink-muted);
+}
+.band-list button:disabled {
+  opacity: 0.5;
+}
+/* FR-71·72: AI 정리 띠와 아침 확인 띠를 위아래로 쌓는다. */
+.notices .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.notices .band {
+  max-width: min(520px, 100%);
+}
+.notices .band > :not(.what) {
+  flex: none;
+}
+.band-stack {
+  position: fixed;
+  z-index: 40;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  max-width: calc(100vw - 32px);
+}
+.band-stack.quiet .band-list {
+  display: none;
+}
+.band-stack .band-wrap {
+  position: static;
+  transform: none;
+}
+:is(.morning, .notices) .ln.stale {
+  gap: 4px;
+}
+:is(.morning, .notices) .ln.stale p {
+  min-width: 0;
+}
+:is(.morning, .notices) .link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  text-align: left;
+  color: var(--ink);
+}
+:is(.morning, .notices) .link:hover {
+  text-decoration: underline;
+}
+:is(.morning, .notices) .ln.stale > button {
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+}
+:is(.morning, .notices) .ln.stale > button:hover:not(:disabled) {
+  background: var(--surface);
+}
+.morning .week {
+  border-top: 1px solid var(--hairline);
+  margin-top: var(--space-1);
+}
+.morning .week:first-child {
+  border-top: 0;
+  margin-top: 0;
+}
+.morning .week .summary {
+  margin: 0 12px var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-hover);
+}
+.morning .week .summary svg {
+  vertical-align: -2px;
+}
+.morning .wk {
+  padding: 4px 12px;
+}
+.morning .wk b {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.morning .wk ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.morning .wk li {
+  margin: 2px 0;
+}
+.morning .wk li.more,
+.morning .muted {
+  color: var(--ink-muted);
+}
+.morning .muted {
+  margin: 4px 12px;
+}
+.morning .acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: 10px 12px 6px;
+}
+.morning .acts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.morning .acts button.ok {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.corners .split {
+  color: var(--accent-text);
+}

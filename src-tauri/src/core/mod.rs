@@ -1,3 +1,4 @@
+pub mod aim;
 pub mod day;
 pub mod layout;
 pub mod schedule;

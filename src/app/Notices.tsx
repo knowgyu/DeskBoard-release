@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Archive, BellRing, X } from "lucide-react";
 import { api, type Notices as Data } from "../ipc";
-import { alarmText, dayName } from "./dates";
+import { alarmText, dayName } from "../dates";
 
 export function Notices({
   today,

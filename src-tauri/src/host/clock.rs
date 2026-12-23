@@ -53,7 +53,7 @@ pub fn start(app: AppHandle) {
             let db = app.state::<Mutex<Store>>();
             let Ok(mut s) = db.lock() else { break };
             let changed = check(&mut s);
-            let tidy = changed.is_ok().then(|| super::ai::kick(&app, &s)).flatten();
+            let tidy = changed.is_ok().then(|| super::ai::tidy::kick(&app, &s)).flatten();
             let now = Local::now().naive_local();
             let edge = Duration::minutes(boundary(&s));
             let next = (now - edge)

@@ -1,0 +1,378 @@
+/* 판, 메모 카드, 아래 도구 막대, 안내선 */
+main {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(var(--canvas-dot) 1.2px, transparent 1.2px) 0
+    0/28px 28px var(--canvas);
+}
+.empty {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--ink-muted);
+}
+article {
+  position: absolute;
+  min-height: 64px;
+  padding: var(--space-4) 18px;
+  box-shadow: var(--shadow-memo);
+  border-radius: var(--radius-memo);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  animation: appear var(--dur-fast) var(--ease-out);
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+[data-theme="dark"] article:is([data-color="gray"], [data-color="white"]) {
+  border: 1px solid var(--hairline);
+}
+.memo-meta {
+  color: var(--memo-meta);
+  gap: var(--space-1);
+  min-height: 16px;
+}
+.memo-body,
+.memo-body pre {
+  overscroll-behavior: contain;
+}
+.memo-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  min-height: 0;
+}
+.edit .memo-body {
+  white-space: normal;
+  user-select: text;
+  overflow: visible;
+}
+.edit.long .memo-body {
+  overflow: auto;
+}
+.memo-body :is(h1, h2, h3) {
+  font: 600 16px/22px var(--font-sans);
+  margin: 0 0 var(--space-2);
+}
+.task {
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.task input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: currentColor;
+}
+.task input:checked + span {
+  text-decoration: line-through;
+  color: var(--memo-meta);
+}
+.nested {
+  padding-left: var(--space-4);
+}
+.memo-body img {
+  max-width: 100%;
+}
+.memo-body .slide-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--memo-meta);
+}
+.memo-body blockquote {
+  border-left: 2px solid currentColor;
+  margin: 0;
+  padding-left: var(--space-2);
+}
+.memo-body pre,
+code {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+/* 코드 블록: 메모 색 위에 살짝 어두운 상자, 줄바꿈 없이 가로로 넘긴다. */
+.memo-body pre {
+  margin: var(--space-1) 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 2;
+}
+.memo-body .code {
+  position: relative;
+}
+.memo-body .code .copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--surface, Canvas);
+  color: var(--ink-muted);
+  box-shadow: var(--shadow-memo);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.memo-body .code:hover .copy,
+.memo-body .code .copy:focus-visible {
+  opacity: 1;
+}
+.memo-body pre code {
+  background: none;
+  padding: 0;
+}
+.memo-body :not(pre) > code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 0.92em;
+}
+.memo-body table {
+  border-collapse: collapse;
+}
+.memo-body td {
+  padding: var(--space-1);
+  border: 1px solid var(--memo-meta);
+}
+.link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  cursor: pointer;
+  word-break: break-all;
+}
+.corners {
+  position: absolute;
+  right: var(--space-2);
+  top: var(--space-2);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+  color: var(--memo-meta);
+}
+article:is(:hover, :focus-within) .corners {
+  opacity: 1;
+}
+.tear article {
+  box-shadow: var(--shadow-lift);
+}
+[role="alert"] {
+  position: fixed;
+  z-index: 100004;
+  bottom: var(--space-6);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--space-3);
+  color: var(--band-ink);
+  background: var(--band);
+  border-radius: var(--radius-pill);
+}
+.quick {
+  width: 100%;
+  outline: none !important;
+  resize: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.panel {
+  background: var(--panel);
+  backdrop-filter: blur(var(--blur-panel));
+  border: 1px solid var(--panel-edge);
+  box-shadow: var(--shadow-panel);
+  border-radius: var(--radius-panel);
+}
+[data-no-blur] :is(header, .panel) {
+  backdrop-filter: none;
+}
+nav.panel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  /* left:50%이면 자동 너비가 창의 절반으로 묶여 좁은 창에서 "새 메모"가 줄바꿈됐다(#9). */
+  width: max-content;
+  white-space: nowrap;
+  border-radius: var(--radius-pill);
+  height: 40px;
+  padding: 0 var(--space-3);
+}
+article[data-selected="true"] {
+  outline: 2px solid var(--accent);
+}
+.grip {
+  position: absolute;
+  z-index: 3;
+  bottom: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  border-bottom-right-radius: inherit;
+}
+/* 네 변과 네 모서리 어디서든 끌어서 크기를 바꾼다. 빗금은 오른쪽 아래에만 보인다. */
+.grip:is([data-edge="e"], [data-edge="w"]) {
+  top: 12px;
+  bottom: 12px;
+  width: 8px;
+  height: auto;
+  cursor: ew-resize;
+  border-radius: 0;
+}
+.grip[data-edge="e"] {
+  right: -3px;
+}
+.grip[data-edge="w"] {
+  left: -3px;
+  right: auto;
+}
+.grip:is([data-edge="s"], [data-edge="n"]) {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  height: 8px;
+  cursor: ns-resize;
+  border-radius: 0;
+}
+.grip[data-edge="s"] {
+  bottom: -3px;
+}
+.grip[data-edge="n"] {
+  top: -3px;
+  bottom: auto;
+}
+.grip:is([data-edge="ne"], [data-edge="nw"], [data-edge="sw"]) {
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+}
+.grip[data-edge="ne"] {
+  top: -3px;
+  right: -3px;
+  bottom: auto;
+  cursor: nesw-resize;
+}
+.grip[data-edge="nw"] {
+  top: -3px;
+  left: -3px;
+  right: auto;
+  bottom: auto;
+  cursor: nwse-resize;
+}
+.grip[data-edge="sw"] {
+  bottom: -3px;
+  left: -3px;
+  right: auto;
+  cursor: nesw-resize;
+}
+.grip:not([data-edge="se"])::after {
+  display: none;
+}
+.stamp {
+  position: absolute;
+  top: 5px;
+  left: 18px;
+  font: 500 11px/14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--memo-meta);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+article:is(:hover, [data-selected="true"]) .stamp {
+  opacity: 1;
+}
+/* 마우스를 올리면 오른쪽 아래에 빗금 두 줄이 보인다. */
+.grip::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    currentColor 45% 55%,
+    transparent 55% 70%,
+    currentColor 70% 80%,
+    transparent 80%
+  );
+  color: var(--memo-meta);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+article:is(:hover, :focus-within) .grip::after {
+  opacity: 1;
+}
+.menu select {
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  z-index: 2;
+  background: var(--surface);
+  color: var(--ink);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-pop);
+  width: max-content;
+  display: grid;
+}
+article:has(.menu),
+article.moving {
+  z-index: 100000 !important;
+  box-shadow: var(--shadow-lift);
+}
+.guide,
+.edge {
+  position: absolute;
+  pointer-events: none;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.guide.x {
+  top: 48px;
+  bottom: 0;
+  width: 1px;
+}
+.guide.y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.edge {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

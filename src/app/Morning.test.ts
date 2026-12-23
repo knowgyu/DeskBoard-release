@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dayLabel, freeSlot, weekNote } from "./Morning";
+import { freeSlot } from "../desk/slots";
+import { dayLabel, weekNote } from "./Morning";
 
 describe("FR-71·72 아침 확인", () => {
   it("FR71_free_slot_skips_busy_and_rounds_to_half_hour", () => {

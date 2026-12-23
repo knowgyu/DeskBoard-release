@@ -1,4 +1,4 @@
-import { alarmText } from "../app/dates";
+import { alarmText } from "../dates";
 import { useImages } from "./images";
 import { useState, useEffect, useRef } from "react";
 import { Pin, Bell, MoreHorizontal, Sparkles } from "lucide-react";
@@ -6,7 +6,7 @@ import { colors, type Layout } from "../model";
 import { FileText, FileSpreadsheet } from "lucide-react";
 import type { Memo } from "../model";
 import { api } from "../ipc";
-import { copyImage, imageOf } from "../app/clip";
+import { copyImage, imageOf } from "./clip";
 import { Blocks, Link, markdown, toggle } from "./render";
 import { modes, type Mode } from "../board/align";
 import { Entry } from "../editor/Entry";

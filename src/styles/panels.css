@@ -1,0 +1,236 @@
+/* 옆 패널의 공통 모양과 지난 판 */
+.search input {
+  width: 100%;
+  border: 0;
+  background: none;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: space-between;
+}
+.archive,
+.settings,
+.schedule {
+  position: fixed;
+  z-index: 10;
+  top: 64px;
+  max-height: calc(100vh - 144px);
+  overflow: auto;
+  overflow-x: hidden;
+}
+.archive {
+  left: 16px;
+  width: 232px;
+  padding: 18px 14px;
+}
+/* 접은 패널: 머리줄 하나만 남는다(아코디언). */
+.archive.mini,
+.schedule.mini {
+  width: auto;
+  height: auto;
+  padding: 4px;
+  overflow: hidden;
+}
+.folded {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  max-width: 260px;
+  white-space: nowrap;
+}
+.folded span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folded:hover {
+  background: var(--surface-hover);
+}
+.row .fold {
+  flex: 0 0 auto !important;
+  color: var(--ink-muted);
+}
+.row .lead {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+}
+.archive .row {
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.archive .row > * {
+  flex-shrink: 0;
+}
+.archive .row .fold {
+  margin-left: auto;
+}
+/* 열 때는 dur-base로 살짝 내려오며 나타나고, 닫을 때는 dur-fast로 흐려진다(#12). */
+.settings {
+  animation: settings-in var(--dur-base) var(--ease-out);
+}
+.settings.closing {
+  pointer-events: none;
+  animation: settings-out var(--dur-fast) var(--ease-out) forwards;
+}
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+@keyframes settings-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+}
+/* 시간표: 머리줄은 그 자리에 두고 본문만 위에서 아래로 펴고, 아래에서 위로 걷는다(#12). */
+.schedule:not(.mini) {
+  animation: unfold var(--dur-base) var(--ease-out);
+}
+.schedule.closing {
+  pointer-events: none;
+  animation: fold var(--dur-base) var(--ease-out) forwards;
+}
+@keyframes unfold {
+  from {
+    clip-path: inset(0 0 calc(100% - 44px) 0 round var(--radius-panel));
+  }
+  to {
+    clip-path: inset(0 0 0 0 round var(--radius-panel));
+  }
+}
+@keyframes fold {
+  from {
+    clip-path: inset(0 0 0 0 round var(--radius-panel));
+  }
+  to {
+    clip-path: inset(0 0 calc(100% - 44px) 0 round var(--radius-panel));
+  }
+}
+.settings {
+  right: 16px;
+  /* 아침 확인·AI 띠(40)보다 위. 겹친 자리의 클릭이 띠 단추로 가지 않는다(#8). */
+  z-index: 50;
+  width: min(440px, 90vw);
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+.month {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  align-items: center;
+  row-gap: var(--space-1);
+  margin: var(--space-4) 0;
+}
+.month button {
+  min-width: 0;
+  border-radius: var(--radius-pill);
+  position: relative;
+}
+.month button:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+.month [data-notes="true"]::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  border-radius: var(--radius-pill);
+  position: absolute;
+  bottom: 1px;
+}
+[data-theme="dark"] .month [data-notes="true"] {
+  background: color-mix(
+    in srgb,
+    var(--accent) calc(var(--density) * 5%),
+    transparent
+  );
+}
+.month button[data-today="true"],
+[data-theme="dark"] .month button[data-today="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.results button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  min-height: 46px;
+  width: 100%;
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.results button b {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.results button.past {
+  flex-direction: row;
+  gap: var(--space-2);
+}
+.results .chip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.results .what .title::before {
+  content: none;
+}
+.results .what {
+  flex: 1;
+  min-width: 0;
+}
+.results button .excerpt {
+  color: var(--ink-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.results mark {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-radius: 3px;
+  padding: 0 1px;
+  font-weight: 600;
+}
+.results button b small {
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+.results button .title {
+  padding: 0;
+  height: auto;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-muted);
+}
+.results button .title::before {
+  content: "· ";
+  color: var(--ink-faint);
+}
+.roll article {
+  animation: appear var(--dur-base) var(--ease-out);
+}

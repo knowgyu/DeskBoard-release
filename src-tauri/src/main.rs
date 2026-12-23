@@ -66,17 +66,17 @@ fn main() {
             maximized,
             snap_layout,
             host::probe::metric,
-            host::ai::ai_settings,
-            host::ai::ai_models,
-            host::ai::ai_test,
-            host::ai::ai_login,
-            host::ai::ai_suggestions,
-            host::ai::ai_tidy,
-            host::ai::ai_split,
-            host::ai::ai_ask,
+            host::ai::connect::ai_settings,
+            host::ai::connect::ai_models,
+            host::ai::connect::ai_test,
+            host::ai::connect::ai_login,
+            host::ai::tidy::ai_suggestions,
+            host::ai::tidy::ai_tidy,
+            host::ai::split::ai_split,
+            host::ai::question::ai_ask,
             host::morning::morning,
-            host::ai::ai_week,
-            host::ai::ai_split_apply
+            host::ai::question::ai_week,
+            host::ai::split::ai_split_apply
         ])
         .setup(move |app| {
             let root = if custom {

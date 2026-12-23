@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { flushAll } from "./flush";
 import { api, type Prefs, type UpdateStatus } from "../ipc";
-import { dayName } from "./dates";
+import { dayName } from "../dates";
 import { hh } from "./Schedule";
 
 export function useUpdates() {

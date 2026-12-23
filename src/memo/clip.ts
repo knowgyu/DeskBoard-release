@@ -1,4 +1,4 @@
-import { textOf } from "../memo/render";
+import { textOf } from "./render";
 import type { Memo } from "../model";
 
 /** 메모 안 첫 이미지 블록 주소. 글 메모에 붙여 넣은 이미지도 찾는다. */

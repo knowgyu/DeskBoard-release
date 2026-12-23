@@ -3,9 +3,10 @@
 //! 작은 화면은 DWM 썸네일이라 내용이 DeskBoard로 들어오지 않는다. 넣은 창은 진짜 창이라, 어떤 경우에도 되돌려야 한다:
 //! 옮기기 전에 원래 자리를 파일에 적고, 지킴이 프로세스와 다음 실행이 그 파일로 되돌린다.
 use super::store::{Result, ERR};
+use crate::core::aim::{Aim, HINT};
 use serde_json::{json, Value as V};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     ptr::{null, null_mut},
     time::{Duration, Instant},
@@ -18,7 +19,6 @@ use windows_sys::Win32::{
     UI::{Accessibility::*, WindowsAndMessaging::*},
 };
 
-const HOLD: Duration = Duration::from_millis(450);
 const QUIET: u32 = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -40,9 +40,8 @@ struct State {
     moving: isize,
     before: Box4,
     zoomed: bool,
-    last: POINT,
-    still: Instant,
-    ready: bool,
+    since: Instant,
+    aim: Aim,
     open: bool,
     pill: isize,
     drag_timer: usize,
@@ -50,7 +49,11 @@ struct State {
     guarded: bool,
 }
 // 창 신호와 타이머는 모두 주 스레드에서 온다.
-thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// 안내에 그릴 만큼 0~1. 그리기는 STATE를 빌린 동안에도 불려 따로 둔다.
+    static FILL: Cell<f32> = const { Cell::new(0.) };
+}
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
 }
@@ -183,6 +186,9 @@ fn board_under(board: isize, moving: isize, at: POINT) -> bool {
 fn board(app: &AppHandle) -> isize {
     app.get_webview_window("board").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize)
 }
+fn scale(app: &AppHandle) -> f64 {
+    app.get_webview_window("board").and_then(|w| w.scale_factor().ok()).unwrap_or(1.)
+}
 fn cursor(app: &AppHandle) -> POINT {
     // 시험: 진짜 마우스를 움직이지 않게 파일에 적힌 자리(판 안쪽 픽셀)를 커서로 본다.
     if let Some(p) = test_file(app).and_then(|f| std::fs::read_to_string(f).ok()) {
@@ -222,21 +228,32 @@ fn list(s: &State) -> V {
 unsafe extern "system" fn pill_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m != WM_PAINT { return DefWindowProcW(h, m, w, l) }
     let mut p: PAINTSTRUCT = std::mem::zeroed();
-    let dc = BeginPaint(h, &mut p);
+    let screen = BeginPaint(h, &mut p);
     let mut r: RECT = std::mem::zeroed();
     GetClientRect(h, &mut r);
-    let b = CreateSolidBrush(0x00ED6F2F);
-    FillRect(dc, &r, b);
-    DeleteObject(b);
+    // 막대가 차오르는 동안 깜빡이지 않게 다 그린 뒤 한 번에 옮긴다.
+    let dc = CreateCompatibleDC(screen);
+    let sheet = CreateCompatibleBitmap(screen, r.right, r.bottom);
+    let blank = SelectObject(dc, sheet);
+    let fill = FILL.get();
+    for (color, right) in [(0x00503F38, r.right), (0x00ED6F2F, (r.right as f32 * fill) as i32)] {
+        let b = CreateSolidBrush(color);
+        FillRect(dc, &RECT { right, ..r }, b);
+        DeleteObject(b);
+    }
     let face: Vec<u16> = "Malgun Gothic\0".encode_utf16().collect();
     let f = CreateFontW(-(r.bottom * 4 / 10), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
     let old = SelectObject(dc, f);
     SetBkMode(dc, TRANSPARENT as _);
     SetTextColor(dc, 0x00FFFFFF);
-    let t: Vec<u16> = "놓으면 판에 들어가요".encode_utf16().collect();
+    let t: Vec<u16> = if fill < 1. { "잠깐 멈추면 판에 들어가요" } else { "놓으면 판에 들어가요" }.encode_utf16().collect();
     DrawTextW(dc, t.as_ptr(), t.len() as i32, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, old);
     DeleteObject(f);
+    BitBlt(screen, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, blank);
+    DeleteObject(sheet);
+    DeleteDC(dc);
     EndPaint(h, &p);
     0
 }
@@ -259,9 +276,10 @@ fn pill(s: &mut State, at: Option<POINT>) {
             ) as isize;
             DwmSetWindowAttribute(s.pill as HWND, DWMWA_WINDOW_CORNER_PREFERENCE as u32, &2i32 as *const _ as _, 4);
         }
-        let k = s.app.get_webview_window("board").and_then(|w| w.scale_factor().ok()).unwrap_or(1.);
+        let k = scale(&s.app);
         let n = |v: f64| (v * k) as i32;
-        SetWindowPos(s.pill as HWND, HWND_TOPMOST, p.x + n(16.), p.y + n(20.), n(176.), n(34.), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(s.pill as HWND, HWND_TOPMOST, p.x + n(16.), p.y + n(20.), n(196.), n(36.), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        InvalidateRect(s.pill as HWND, null(), 0);
     }
 }
 
@@ -274,10 +292,10 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, _: i32, _
                 s.moving = h;
                 s.before = rect(h);
                 s.zoomed = IsZoomed(h as HWND) != 0;
-                s.last = cursor(&s.app);
-                s.still = Instant::now();
-                s.ready = false;
-                if s.drag_timer == 0 { s.drag_timer = SetTimer(null_mut(), 0, 60, Some(on_drag)) }
+                let c = cursor(&s.app);
+                s.since = Instant::now();
+                s.aim = Aim::new((c.x, c.y), 0);
+                if s.drag_timer == 0 { s.drag_timer = SetTimer(null_mut(), 0, 16, Some(on_drag)) }
             });
         }
         EVENT_SYSTEM_MOVESIZEEND => {
@@ -285,9 +303,10 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, _: i32, _
                 if s.moving != h { return None }
                 if s.drag_timer != 0 { KillTimer(null_mut(), s.drag_timer); s.drag_timer = 0 }
                 pill(s, None);
-                s.moving = 0;
                 let at = cursor(&s.app);
-                (std::mem::take(&mut s.ready) && board_under(board(&s.app), h, at)).then(|| (s.app.clone(), hold(s, h), at))
+                let put = aimed(s, at) >= 1.;
+                s.moving = 0;
+                put.then(|| (s.app.clone(), hold(s, h), at))
             }).flatten();
             if let Some((app, r, at)) = put { placed(&app, h, r, at) }
         }
@@ -299,24 +318,35 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, _: i32, _
         _ => {}
     }
 }
+/// 끌고 있는 창을 판에 넣을 만큼 머물렀는지 0~1. 넣을 수 없는 자리나 창이면 0.
+fn aimed(s: &mut State, c: POINT) -> f32 {
+    let slack = (14. * scale(&s.app)) as i32;
+    let fill = s.aim.step((c.x, c.y), s.since.elapsed().as_millis() as u64, slack);
+    if fill < HINT { return 0. }
+    // 가장자리를 끌어 크기를 바꾸는 중이면 넣지 않는다.
+    let now = rect(s.moving);
+    let sized = !s.zoomed && (now.w - s.before.w).abs() + (now.h - s.before.h).abs() > 40 && (now.x, now.y) == (s.before.x, s.before.y);
+    if sized || refuse(s, s.moving) == Some("") || !board_under(board(&s.app), s.moving, c) { 0. } else { fill }
+}
 unsafe extern "system" fn on_drag(_: HWND, _: u32, _: usize, _: u32) {
     with(|s| {
         if s.moving == 0 { return }
         let c = cursor(&s.app);
-        let slack = 6;
-        if (c.x - s.last.x).abs() + (c.y - s.last.y).abs() > slack {
-            s.last = c;
-            s.still = Instant::now();
-            s.ready = false;
-        } else if !s.ready && s.still.elapsed() >= HOLD {
-            // 창을 그냥 옮기거나 크기를 바꾸다 들어가지 않게, 판 위에서 잠깐 멈췄을 때만 받는다.
-            let now = rect(s.moving);
-            let sized = !s.zoomed && (now.w - s.before.w).abs() + (now.h - s.before.h).abs() > 40 && (now.x, now.y) == (s.before.x, s.before.y);
-            s.ready = !sized && refuse(s, s.moving) != Some("") && board_under(board(&s.app), s.moving, c);
-        }
-        let at = s.ready.then_some(c);
-        pill(s, at);
+        let fill = aimed(s, c);
+        FILL.set(fill);
+        pill(s, (fill > 0.).then_some(c));
+        // 놓은 뒤에 켜면 그만큼 늦게 들어간다.
+        if fill >= 1. { ensure_guard(s); }
     });
+}
+/// 갑자기 꺼질 때 창을 되돌릴 지킴이. 한 번만 띄운다.
+fn ensure_guard(s: &mut State) -> bool {
+    if !s.guarded {
+        s.guarded = std::env::current_exe().ok().is_some_and(|exe| {
+            std::process::Command::new(exe).arg("--dock-guard").arg(std::process::id().to_string()).arg(&s.file).spawn().is_ok()
+        });
+    }
+    s.guarded
 }
 fn hold(s: &mut State, h: isize) -> std::result::Result<(), &'static str> {
     if let Some(no) = refuse(s, h) { return Err(no) }
@@ -326,12 +356,7 @@ fn hold(s: &mut State, h: isize) -> std::result::Result<(), &'static str> {
     let pid = pid_of(h);
     s.held.push(Held { hwnd: h, pid, born: born(pid), home, title: title(h), size: (now.w, now.h), thumbs: vec![], out: false, shown: vec![] });
     // 적어 두지 못하거나 지킴이가 없으면 옮기지 않는다.
-    if !s.guarded {
-        s.guarded = std::env::current_exe().ok().is_some_and(|exe| {
-            std::process::Command::new(exe).arg("--dock-guard").arg(std::process::id().to_string()).arg(&s.file).spawn().is_ok()
-        });
-    }
-    if !s.guarded || !save(&s.file, &s.held) || !park(h) {
+    if !ensure_guard(s) || !save(&s.file, &s.held) || !park(h) {
         s.held.pop();
         save(&s.file, &s.held);
         // 관리자 권한으로 켠 창은 Windows가 옮기지 못하게 막는다.
@@ -513,7 +538,7 @@ pub fn init(app: &AppHandle, root: &Path, on: bool) {
     rescue(&file);
     STATE.with(|s| *s.borrow_mut() = Some(State {
         app: app.clone(), file, held: vec![], hooks: vec![], moving: 0, before: Box4 { x: 0, y: 0, w: 0, h: 0 }, zoomed: false,
-        last: POINT { x: 0, y: 0 }, still: Instant::now(), ready: false, open: false, pill: 0, drag_timer: 0, watch_timer: 0, guarded: false,
+        since: Instant::now(), aim: Aim::default(), open: false, pill: 0, drag_timer: 0, watch_timer: 0, guarded: false,
     }));
     // 시험용 앱이 사용자가 끄는 창을 받지 않게 한다.
     if app.state::<super::probe::Probe>().0.is_none() || test_file(app).is_some() { enable(app, on) }

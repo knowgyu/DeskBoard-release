@@ -1,8 +1,8 @@
 // AI on the board (FR-53~57): settings, the morning suggestion band, and the split panel.
 // AI only proposes. Nothing changes until the user presses 받기, and every 받기 can be undone.
-import type { Step } from "./undo";
+import type { History } from "../desk/undo";
 import { useFlush } from "./flush";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CalendarClock,
   Combine,
@@ -21,8 +21,6 @@ import {
   type Suggestions,
   type Tidy,
 } from "../ipc";
-
-type History = MutableRefObject<Step[]>;
 
 export function useAi(today?: string) {
   const [cfg, setCfg] = useState<AiConfig>();
@@ -175,14 +173,14 @@ export function Band({
     await reload();
     for (const { t, i } of list) if (t.action === "group" && done.includes(i)) await pack?.(t.ids);
     glow(list.flatMap((x) => (done.includes(x.i) ? [x.t.ids[0]] : [])));
-    history.current.push(async () => {
+    history.push(async () => {
       for (const i of [...done].reverse()) setData(await api.tidy("undo", i));
       await reload();
     });
   }
   async function reject(i: number) {
     setData(await api.tidy("reject", i));
-    history.current.push(async () => setData(await api.tidy("undo", i)));
+    history.push(async () => setData(await api.tidy("undo", i)));
   }
   return (
     <div className="band-wrap">
@@ -276,7 +274,7 @@ export function SplitPanel({
       const ids = await api.splitApply(id, "apply");
       await reload();
       glow(ids);
-      history.current.push(async () => {
+      history.push(async () => {
         await api.splitApply(id, "undo");
         await reload();
       });
