@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod clock;
+pub mod dock;
 pub mod index;
 pub mod probe;
 pub mod store;

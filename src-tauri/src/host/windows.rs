@@ -191,6 +191,7 @@ pub fn init(
         }
         if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
             api.prevent_close();
+            super::dock::release_all();
             let _ = b.hide();
             first_close(b.app_handle());
         }

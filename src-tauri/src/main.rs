@@ -6,6 +6,9 @@ use commands::*;
 use std::{env, path::PathBuf, sync::Mutex};
 use tauri::Manager;
 fn main() {
+    if host::dock::guard() {
+        return;
+    }
     // Retain Tauri's installer marker when linking without the updater plugin.
     std::hint::black_box(tauri::utils::platform::bundle_type());
     let mut args = env::args_os();
@@ -37,6 +40,7 @@ fn main() {
             open_url,
             start_file_drag,
             host::windows::tear,
+            host::dock::dock,
             create_image,
             save_image,
             image,
@@ -96,8 +100,10 @@ fn main() {
                 .collect();
             let root = db.root.clone();
             host::update::Updates::init(app.handle(), custom, host::settings::current(&db)["autoUpdate"] == true);
+            let docking = host::settings::current(&db)["dock"] == true;
             app.manage(Mutex::new(db));
-            host::windows::init(app.handle(), root, notes, custom)?;
+            host::windows::init(app.handle(), root.clone(), notes, custom)?;
+            host::dock::init(app.handle(), &root, docking);
             host::clock::start(app.handle().clone());
             host::tray::init(app.handle())?;
             #[cfg(feature = "qa")]
@@ -112,6 +118,11 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("DeskBoard");
+        .build(tauri::generate_context!())
+        .expect("DeskBoard")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                host::dock::release_all();
+            }
+        });
 }

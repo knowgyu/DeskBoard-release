@@ -178,7 +178,7 @@ export function Preferences({ p, set, updates, backups, today, restore, children
   function change(patch: Partial<Prefs>) {
     api.prefs(patch).then(set);
   }
-  const check = (k: "startup" | "hints" | "morning" | "autoUpdate") => (
+  const check = (k: "startup" | "hints" | "morning" | "dock" | "autoUpdate") => (
     <input type="checkbox" checked={k === "startup" ? p.startup : p[k] !== false}
       onChange={(e) => change({ [k]: e.target.checked })} />
   );
@@ -229,6 +229,7 @@ export function Preferences({ p, set, updates, backups, today, restore, children
         </Item>
         <Item name="아침에 밀린 할 일 알려 주기" hint="지난주 돌아보기도 함께 보여요">{check("morning")}</Item>
         <Item name="적은 글에서 날짜와 할 일 찾아 주기" hint="알림, 시간표, 체크리스트로 바꿀지 물어봐요">{check("hints")}</Item>
+        <Item name="다른 프로그램 창도 판에 넣기" hint="창을 끌어와 판 위에서 잠깐 멈췄다 놓으면 들어가요">{check("dock")}</Item>
         <Item name="새 판으로 넘어가는 시각" hint="이때 어제 판이 지난 판으로 넘어가요">
           <input
             type="time"

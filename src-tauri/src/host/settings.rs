@@ -27,7 +27,7 @@ pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
     Ok(target)
 }
 pub fn current(s: &Store) -> V {
-    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true,"autoUpdate":true,"aiBlock":[]});
+    let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true,"dock":true,"autoUpdate":true,"aiBlock":[]});
     if let Ok(saved) = read(s.root.join("settings.json")) {
         for k in KEYS {
             if !saved[k].is_null() {
@@ -72,7 +72,7 @@ pub fn startup(active: bool) -> Result<()> {
     }
     Ok(())
 }
-const KEYS: [&str; 11] = ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning", "autoUpdate", "aiBlock"];
+const KEYS: [&str; 12] = ["boundary", "idle", "start", "end", "startup", "theme", "drag", "hints", "morning", "dock", "autoUpdate", "aiBlock"];
 /// 바뀐 항목만 최신 설정 위에 얹고, 합친 결과 전체를 검사한다.
 /// 설정 화면의 여러 부분이 각자 예전 사본을 들고 있어도 서로의 값을 되돌리지 않는다(#2).
 fn merge(mut v: V, patch: &V) -> Result<V> {
@@ -92,6 +92,7 @@ fn merge(mut v: V, patch: &V) -> Result<V> {
             || !matches!(v["drag"].as_str(), None | Some("pan" | "select"))
             || !(v["hints"].is_null() || v["hints"].is_boolean())
             || !(v["morning"].is_null() || v["morning"].is_boolean())
+            || !(v["dock"].is_null() || v["dock"].is_boolean())
             || !(v["autoUpdate"].is_null() || v["autoUpdate"].is_boolean())
             || !valid_words(&v["aiBlock"])
             || !v["startup"].is_boolean()
@@ -104,6 +105,9 @@ fn merge(mut v: V, patch: &V) -> Result<V> {
 pub fn sync_preferences(app: &AppHandle, s: &Store) {
     let values = current(s);
     super::update::enable(app, values["autoUpdate"] == true);
+    if app.state::<Probe>().0.is_none() || std::env::var_os("DESK_TEST_CURSOR").is_some() {
+        super::dock::enable(app, values["dock"] == true);
+    }
     super::clock::wake(false);
     let _ = app.emit("preferences", values);
 }
@@ -203,7 +207,8 @@ pub async fn change_folder(app: AppHandle, db: crate::commands::Db<'_>) -> Resul
     let folder = rfd::AsyncFileDialog::new().pick_folder().await;
     let mut s = db.lock().map_err(|_| ERR)?;
     if let Some(f) = folder {
-        relocate(&mut s, f.path(), &pointer(&app)?)?
+        relocate(&mut s, f.path(), &pointer(&app)?)?;
+        super::dock::moved(&app, &s.root);
     }
     Ok(current(&s))
 }

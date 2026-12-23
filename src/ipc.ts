@@ -20,6 +20,8 @@ export type Answer = {
   reason?: string;
   sources?: { id: string; day: string; title: string }[];
 };
+/** 판에 넣어 둔 다른 프로그램 창(FR-74). w·h는 원래 창 크기(픽셀). */
+export type Docked = { id: string; title: string; w: number; h: number };
 export type UpdateStatus = {
   version: string;
   ready: string | null;
@@ -28,6 +30,8 @@ export type UpdateStatus = {
 };
 export type Prefs = {
   autoUpdate?: boolean;
+  /** FR-74: 떠 있는 프로그램 창을 끌어 넣기. */
+  dock?: boolean;
   root: string;
   boundary: number;
   idle: number;
@@ -197,6 +201,7 @@ export const api = {
     URL.createObjectURL(await api.imageBlob(id, url, day)),
   day: (day?: string) => invoke<Day>("load_day", { day }),
   /** 탐색기에서 복사한 파일들의 경로. Ctrl+V를 눌렀을 때만 읽는다. */
+  dock: (op: string, value: object = {}) => invoke<Docked[]>("dock", { op, value }),
   clipboardFiles: () => invoke<string[]>("clipboard_files"),
   pasteSlide: (at: Point) => invoke<Memo | null>("paste_slide", { at }),
   copySlide: (id: string, day?: string) => invoke<void>("copy_slide", { id, day }),

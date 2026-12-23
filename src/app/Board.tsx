@@ -1,175 +1,33 @@
 import { useState, useEffect, useRef } from "react";
-import { duration } from "./motion";
-import { flushAll } from "./flush";
-import { Minus, Square, Copy, X, Pin, Search, Sparkles, Bell, CalendarClock, ListChecks } from "lucide-react";
-import { api } from "../ipc";
-import type { Day, Group, Memo, Point, Block } from "../model";
-import { colors } from "../model";
-import { Card } from "../memo/Card";
-import icon from "../icon.svg";
+import { Bell, CalendarClock, Home, Keyboard, ListChecks, Minus, Plus, Search, Settings, Sparkles, X } from "lucide-react";
+import { api, type Answer, type Calendar, type Hit, type Prefs } from "../ipc";
+import { colors, type Block, type Day, type Group, type Layout, type Memo, type Point } from "../model";
+import { align, type Mode } from "../board/align";
+import { pasteKind, sheetCells, sheetWidth } from "../board/paste";
+import { snap, snapResize, type Guide } from "../board/snap";
+import { centered, fit, free } from "../board/view";
+import { Card, LONG, SHORT } from "../memo/Card";
+import { nextActions, type Offer } from "../memo/plan";
+import { markdown, toggle } from "../memo/render";
 import { Archive } from "./Archive";
 import { AiPrefs, Band, SplitPanel, useAi } from "./Assist";
 import { copyImage, imageOf, textOfMemos } from "./clip";
-import { align, type Mode } from "../board/align";
-import { Frames } from "./Groups";
-import { Shortcuts } from "./Shortcuts";
-import { undoStack, reversible, type Step } from "./undo";
-import type { Answer, Calendar, Hit } from "../ipc";
-import { Settings } from "lucide-react";
-function Title({ day, children }: { day: string; children: React.ReactNode }) {
-  const [pin, set] = useState(false);
-  const [maxed, setMaxed] = useState(false);
-  const hover = useRef<number>();
-  const max = useRef<HTMLButtonElement>(null),
-    drag = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    api.control("state").then(set);
-    const off = api.on<boolean>("pin_changed", set);
-    const update = () => {
-      api.maximized().then(setMaxed);
-      api.regions(
-        [max, drag].map((ref) => {
-          const r = ref.current!.getBoundingClientRect();
-          return [r.left, r.top, r.right, r.bottom].map((x) =>
-            Math.round(x * devicePixelRatio),
-          );
-        }),
-      );
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(drag.current!);
-    window.addEventListener("resize", update);
-    return () => {
-      observer.disconnect();
-      off.then((f) => f());
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-  return (
-    <header>
-      <div
-        ref={drag}
-        className="title"
-        onDoubleClick={() => api.control("max")}
-        onMouseDown={(e) => {
-          if (e.button === 0 && e.detail === 1) api.control("move");
-        }}
-      >
-        <img src={icon} width={24} />
-        <b className="ui-title">DeskBoard</b>
-        <span className="ui-label">
-          {new Date(day + "T12:00").toLocaleDateString("ko-KR", {
-            month: "long",
-            day: "numeric",
-            weekday: "long",
-          })}
-        </span>
-      </div>
-      {children}
-      <button
-        aria-label="상단 고정"
-        aria-pressed={pin}
-        onClick={() => api.control("pin").then(set)}
-      >
-        <Pin />
-      </button>
-      <button aria-label="최소화" onClick={() => api.control("min")}>
-        <Minus />
-      </button>
-      <button
-        aria-label={maxed ? "이전 크기로" : "최대화"}
-        ref={max}
-        onClick={() => {
-          clearTimeout(hover.current);
-          api.control("max");
-        }}
-        onPointerEnter={(e) => {
-          // Q48: WebView2 takes the hit test, so Windows never sees HTMAXBUTTON on hover.
-          if (e.buttons) return;
-          hover.current = window.setTimeout(() => api.snap(), 500);
-        }}
-        onPointerLeave={() => clearTimeout(hover.current)}
-      >
-        {maxed ? <Copy style={{ transform: "scaleX(-1)" }} /> : <Square />}
-      </button>
-      <button aria-label="닫기" onClick={() => api.control("close")}>
-        <X />
-      </button>
-    </header>
-  );
-}
-async function load(date?: string) {
-  const d = await api.day(date);
-  if (d.day !== d.today) return d;
-  await sync(d.memos);
-  return d;
-}
-async function sync(memos: Memo[]) {
-  const updates = memos.filter((m) => m.md_changed);
-  if (updates.length) {
-    const { BlockNoteEditor } = await import("@blocknote/core");
-    const parser = BlockNoteEditor.create();
-    for (const m of updates) {
-      const blocks = parser.tryParseMarkdownToBlocks(m.md) as Block[];
-      Object.assign(m, await api.save(m, blocks, m.md));
-    }
-  }
-}
-
-import { snap, snapResize, type Guide } from "../board/snap";
-import { pasteKind, sheetCells, sheetWidth } from "../board/paste";
-import { Home, Plus, Keyboard } from "lucide-react";
-import type { Layout } from "../model";
-type Patch = { id: string } & Partial<Layout>;
-import { LONG, SHORT } from "../memo/Card";
-import { markdown, toggle } from "../memo/render";
-import { Schedule, dropTime, titleOf } from "./Schedule";
-import { Idle } from "./Idle";
-import { nextActions, type Offer } from "../memo/plan";
-import { Preferences, useUpdates } from "./Preferences";
-import { Morning, freeSlot } from "./Morning";
-import { Notices } from "./Notices";
 import { planDays } from "./dates";
-import type { Prefs } from "../ipc";
-/** 왼쪽 달력과 오른쪽 시간표 사이, 메모가 가려지지 않는 판의 빈 영역 (화면 좌표). */
-function free() {
-  const top = (document.querySelector("header")?.getBoundingClientRect().bottom ?? 48) + 24;
-  const a = document.querySelector(".archive")?.getBoundingClientRect();
-  const s = document.querySelector(".schedule")?.getBoundingClientRect();
-  const left = (a && a.width ? a.right : 0) + 24;
-  const right = (s && s.width ? s.left : innerWidth) - 24;
-  const bottom = innerHeight - 96;
-  return { left, top, right: Math.max(left + 200, right), bottom: Math.max(top + 200, bottom) };
-}
-/** 메모 하나를 빈 영역 가운데에 놓는 보기 (배율 1). */
-function centered(m: { x: number; y: number; w: number; h: number | null }) {
-  const f = free();
-  return {
-    zoom: 1,
-    x: (f.left + f.right) / 2 - m.x - m.w / 2,
-    y: (f.top + f.bottom) / 2 - m.y - (m.h ?? 172) / 2,
-  };
-}
-/** 홈: 오늘 메모가 모두 빈 영역에 들어오게 (배율은 최대 100%). */
-export function fit(memos: { x: number; y: number; w: number; h: number | null; torn: unknown }[]) {
-  const f = free();
-  const ms = memos.filter((m) => !m.torn);
-  if (!ms.length) return { x: f.left, y: f.top, zoom: 1 };
-  const x0 = Math.min(...ms.map((m) => m.x)),
-    y0 = Math.min(...ms.map((m) => m.y)),
-    x1 = Math.max(...ms.map((m) => m.x + m.w)),
-    y1 = Math.max(...ms.map((m) => m.y + (m.h ?? 172)));
-  const zoom = Math.max(
-    0.25,
-    Math.min(1, (f.right - f.left) / (x1 - x0), (f.bottom - f.top) / (y1 - y0)),
-  );
-  return {
-    zoom,
-    x: f.left + (f.right - f.left - (x1 - x0) * zoom) / 2 - x0 * zoom,
-    y: f.top - y0 * zoom + Math.max(0, (f.bottom - f.top - (y1 - y0) * zoom) / 2),
-  };
-}
+import { Docks, useDocks } from "./Docks";
+import { flushAll } from "./flush";
+import { Frames } from "./Groups";
+import { Idle } from "./Idle";
+import { load, sync } from "./load";
+import { Morning, freeSlot } from "./Morning";
+import { duration } from "./motion";
+import { Notices } from "./Notices";
+import { Preferences, useUpdates } from "./Preferences";
+import { Schedule, dropTime, titleOf } from "./Schedule";
+import { Shortcuts } from "./Shortcuts";
+import { Title } from "./Title";
+import { undoStack, reversible, type Step } from "./undo";
+
+type Patch = { id: string } & Partial<Layout>;
 export function Board() {
   const updates = useUpdates();
   const [prefs, preferences] = useState<Prefs>();
@@ -610,6 +468,7 @@ export function Board() {
   }, []);
   const v = day?.view ?? { x: 0, y: 0, zoom: 1 };
   const z = v.zoom;
+  const dock = useDocks({ v, today: !!day && !past, say });
   function point(x: number, y: number) {
     return { x: (x - v.x) / z, y: (y - v.y) / z };
   }
@@ -1852,6 +1711,7 @@ export function Board() {
             rename={renameGroup}
             ungroup={ungroup}
           />
+          <Docks {...dock} zoom={z} />
           {visible.map((m) => (
             <Card
               key={m.id}
@@ -1929,7 +1789,7 @@ export function Board() {
       <nav className="panel ui-label">
         <button
           aria-label="홈으로"
-          onClick={() => view(fit(day.memos))}
+          onClick={() => view(fit([...day.memos, ...dock.docks.map((d) => ({ ...d.box, torn: null }))]))}
         >
           <Home />
         </button>

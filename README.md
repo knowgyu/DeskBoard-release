@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.7.6)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.7.7)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
@@ -36,9 +36,12 @@
 | **붙여넣기·끌어넣기** | 캡처 이미지·글·링크·엑셀 칸(표로)·탐색기에서 복사한 파일을 `Ctrl+V`하면 메모가 됩니다. 파일은 끌어다 놓아도 됩니다. 파일 메모를 두 번 누르면 원본이 열립니다. |
 | **복사** | 메모를 고르고 `Ctrl+C`. 이미지가 든 메모는 이미지로 복사돼 카톡·Notion·메일에 바로 붙여넣을 수 있습니다. |
 | **PowerPoint 슬라이드 보관** | PowerPoint에서 슬라이드(여러 장 가능)를 복사해 판에 `Ctrl+V`하면 슬라이드 모양 그대로 메모가 됩니다. 나중에 그 메모를 `Ctrl+C`해 다른 PPT에 붙이면 편집할 수 있는 슬라이드로, 카톡·메일에는 그림으로 붙습니다. 원본 PPT가 없어도 됩니다. 붙이는 PC에 없는 글꼴은 다른 글꼴로 보이고, 마스터에서 물려받은 배경은 붙이는 PPT를 따릅니다. |
+| **프로그램 창 넣어 두기** | 떠 있는 프로그램 창을 끌어와 판 위에서 **잠깐 멈췄다 놓으면** 작은 카드가 되고, 그 안에서 화면이 계속 움직입니다(보기만). 쓰려면 판 밖으로 끌거나 두 번 누르세요. 원래 크기로 나옵니다. DeskBoard가 꺼져도 창은 제자리로 돌아갑니다. 관리자 권한으로 켠 창은 넣을 수 없습니다. |
 | **검색** | `Ctrl+F` 오늘 판, `Ctrl+Shift+F` 모든 날. 오늘 판에 없으면 다른 날에 몇 개 있는지 알려 줍니다. 보관한 슬라이드 속 글도 찾습니다. 왼쪽 지난 판 목록에는 날짜마다 메모 제목이 보입니다. AI를 연결했으면 모든 날 찾기에 질문을 쓰고 반짝이 단추를 눌러 지난 메모에서 답과 출처를 받을 수 있습니다. |
 | **자리 비움 가리기** | 5분 동안 입력이 없으면 판과 꺼낸 메모가 흐려집니다. |
 | **AI 정리 (선택)** | 연결해 두면 아침마다 "번호는 고정으로", "끝난 줄 지우기", "출장 메모끼리 묶기" 같은 제안을 띄우고, 지난주 돌아보기에 세 문장 요약을 붙일 수 있습니다. 받은 것만 반영합니다. 비밀번호, API 토큰(GitHub·허깅페이스 등), `HF_TOKEN=…` 같은 설정값, 주소 속 비밀번호가 든 메모는 자동으로 AI에서 뺍니다. 설정에 적은 글자(사내 토큰 앞부분, 서버 이름 등)가 든 메모도 뺍니다. |
+
+<p align="center"><img src="docs/assets/board-windows.png" width="80%" alt="판에 넣어 둔 탐색기, 문자표, 브라우저 창"><br>떠 있는 프로그램 창을 판에 넣어 둔 모습</p>
 
 <table>
 <tr>
