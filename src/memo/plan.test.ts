@@ -72,3 +72,15 @@ test("FR70_checklist_from_bullets_and_lines", () => {
   expect(o).toEqual([{ kind: "list", key: "list", label: "체크리스트로", md: "* [ ] 하나\n* [ ] 둘" }]);
   expect(nextActions("- 하나\n- 둘", { today, now: at("2026-12-17T10:00:00"), asked: ["list"], open: [7, 19] })).toEqual([]);
 });
+
+test("FR70_offers_an_alarm_some_minutes_later", () => {
+  const opts = { today, now: at("2026-12-17T21:15:00"), asked: [] as string[], open: [7, 19] as [number, number] };
+  const one = (s: string) => nextActions(s, opts)[0] as { kind: string; label: string; at: Date } | undefined;
+  expect(nextActions("10분 뒤에 전화하기", opts)).toEqual([{ kind: "alarm", key: "later 10", label: "21:25 알림", at: at("2026-12-17T21:25:00") }]);
+  expect(one("1시간 반 후 출발")?.label).toBe("22:45 알림");
+  expect(one("2시간 30분 뒤 확인")?.label).toBe("23:45 알림");
+  expect(one("3시간 뒤 확인")?.label).toBe("내일 00:15 알림");
+  expect(nextActions("10분 뒤에 전화하기", { ...opts, asked: ["later 10"] })).toEqual([]);
+  // 걸리는 시간이나 다른 뜻은 시각이 아니다.
+  for (const s of ["10분 동안 쉬기", "30분 뒤로 미룸", "5시간 후기 쓰기", "0분 뒤", "3시 30분 뒤풀이", "23시간 걸림", "내일 3시간 교육"]) expect(nextActions(s, opts)).toEqual([]);
+});

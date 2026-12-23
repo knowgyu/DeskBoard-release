@@ -16,6 +16,9 @@ export function useDesk() {
   const [day, set] = useState<Day>();
   const [cal, setCal] = useState<Calendar>({ days: [], backups: [], undo: false });
   const [selected, select] = useState<string[]>([]);
+  /** 찾기·알림으로 데려온 메모. 다른 것을 고를 때까지 맨 앞에 보인다. 저장된 쌓임 순서(z)는 그대로다. */
+  const [raised, raise] = useState<{ id: string }>();
+  useEffect(() => raise((r) => (r && selected.includes(r.id) ? r : undefined)), [selected]);
   const [editing, edit] = useState<{ id: string; start: number }>();
   const [said, setSaid] = useState("");
   const [flash, roll] = useState(false);
@@ -118,6 +121,7 @@ export function useDesk() {
   }
   /** 메모를 가운데로 보이고 잠깐 반짝인다. */
   function focus(id: string, alarm = false) {
+    raise({ id });
     set((d) => {
       const m = d?.memos.find((m) => m.id === id);
       return !d || !m || m.torn ? d : { ...d, view: centered(m) };
@@ -146,6 +150,7 @@ export function useDesk() {
       reveal(d, m);
       d.view = centered(m);
       select([m.id]);
+      raise({ id: m.id });
     }
     set(d);
   }
@@ -197,7 +202,7 @@ export function useDesk() {
 
   return {
     prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, flash, touched, markTouched,
-    selected, select, editing, edit, said, say,
+    selected, select, raised, raise, editing, edit, said, say,
     writable, guard, find, add, drop, show, patch, changed, rewrite,
     v, z, point, view, zoom, clear, middle, reveal, focus, glow,
     go, refresh, reload,

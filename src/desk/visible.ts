@@ -31,7 +31,7 @@ export function useVisible({ day, set, past, editing, v, z }: Desk) {
     api
       .bodies(day.day, ids)
       .then(async (rows) => {
-        if (day.day === day.today) await sync(rows);
+        await sync(rows, day.day === day.today);
         const map = new Map(rows.map((m) => [m.id, m]));
         set((d) =>
           d?.day === day.day

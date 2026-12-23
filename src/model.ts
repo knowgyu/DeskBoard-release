@@ -53,6 +53,8 @@ export type Memo = Layout & {
   blocks: Block[];
   md: string;
   md_changed: boolean;
+  /** `.md` 파일이 없어졌다. 블록은 남아 있다. */
+  md_missing?: boolean;
   edited: string;
   created: string;
   url?: string;

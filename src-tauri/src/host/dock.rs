@@ -99,6 +99,19 @@ fn monitors() -> Vec<Box4> {
     unsafe { EnumDisplayMonitors(null_mut(), null(), Some(each), &mut v as *mut _ as LPARAM) };
     v
 }
+/// 이 자리의 창이 놓이는 모니터의 배율. 걸쳐 있으면 Windows처럼 많이 걸친 쪽이다.
+fn dpi(b: Box4) -> u32 {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let r = RECT { left: b.x, top: b.y, right: b.x + b.w, bottom: b.y + b.h };
+    let (mut x, mut y) = (0, 0);
+    unsafe { GetDpiForMonitor(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    if x == 0 { 96 } else { x }
+}
+/// 배율이 다른 모니터에 꺼내도 눈에 보이는 크기가 같게 픽셀 수를 바꾼다.
+fn resized(b: Box4, from: u32, to: u32) -> Box4 {
+    let k = |n: i32| (n as f64 * to as f64 / from as f64).round() as i32;
+    Box4 { w: k(b.w), h: k(b.h), ..b }
+}
 /// 화면 구석에 2픽셀만 걸치는 자리. 완전히 밖이면 브라우저가 그리기를 멈춘다.
 /// 옆 모니터에 창이 드러나지 않는 구석을 고르고, 같으면 지금 있는 모니터를 쓴다(배율이 바뀌지 않게).
 fn corner(all: &[Box4], now: Box4) -> (i32, i32) {
@@ -502,9 +515,12 @@ fn act(app: &AppHandle, op: &str, v: &V) -> V {
     let at = |s: &State| s.held.iter().find(|x| x.hwnd == id).map(|x| {
         let c = cursor(&s.app);
         let g = v["grab"].as_f64().unwrap_or(0.5).clamp(0., 1.);
-        let to = Box4 { x: c.x - (x.home.w as f64 * g) as i32, y: c.y - 14, ..x.home };
         let b = board(&s.app);
-        if topmost(b) { beside(to, rect(b), c.x) } else { to }
+        let put = |size: Box4| {
+            let to = Box4 { x: c.x - (size.w as f64 * g) as i32, y: c.y - 14, ..size };
+            if topmost(b) { beside(to, rect(b), c.x) } else { to }
+        };
+        put(resized(x.home, dpi(x.home), dpi(put(x.home))))
     });
     match op {
         // 시험: 화면이 잠겨 픽셀을 못 볼 때 Windows가 받아들인 네모로 확인한다.
@@ -595,6 +611,13 @@ mod tests {
         assert_eq!(beside(W, board, 500), W);
         // 판 위아래로 뺄 때는 옆으로 밀지 않는다.
         assert_eq!(beside(Box4 { x: 2000, ..W }, board, 2400), Box4 { x: 2000, ..W });
+    }
+    #[test]
+    fn fr74_size_follows_the_scale_of_the_monitor() {
+        let size = |from, to| { let b = resized(Box4 { x: 0, y: 0, w: 1200, h: 900 }, from, to); (b.w, b.h) };
+        assert_eq!(size(144, 96), (800, 600));
+        assert_eq!(size(96, 144), (1800, 1350));
+        assert_eq!(size(144, 144), (1200, 900));
     }
     #[test]
     fn fr74_parks_where_no_monitor_shows_it() {

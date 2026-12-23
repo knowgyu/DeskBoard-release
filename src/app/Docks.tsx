@@ -23,7 +23,7 @@ const OVER =
 const MEMOS = "main article, main .group-head";
 
 /** 다른 프로그램 창을 판에 넣고 꺼낸다(FR-74). 프로그램 창은 끄면 사라지므로 메모처럼 저장하지 않는다. */
-export function useDocks({ v, today, say }: { v: Day["view"]; today: boolean; say: (s: string) => void }) {
+export function useDocks({ v, today, say, raised }: { v: Day["view"]; today: boolean; say: (s: string) => void; raised?: object }) {
   const [docked, setDocked] = useState<Docked[]>([]);
   const [spots, setSpots] = useState<Record<string, Spot>>({});
   // 메모처럼 방금 넣거나 누른 것이 위로 온다. 메모를 누르면 다시 메모가 위다.
@@ -34,6 +34,10 @@ export function useDocks({ v, today, say }: { v: Day["view"]; today: boolean; sa
     addEventListener("pointerdown", lower, true);
     return () => removeEventListener("pointerdown", lower, true);
   }, [front]);
+  // 찾기·알림으로 데려온 메모는 넣어 둔 창보다도 위다.
+  useEffect(() => {
+    if (raised) setFront(undefined);
+  }, [raised]);
   const view = useRef(v);
   view.current = v;
   const tell = useRef(say);

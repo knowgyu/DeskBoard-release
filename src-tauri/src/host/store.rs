@@ -39,6 +39,16 @@ pub(super) fn hash(md: &str) -> String {
 pub(super) fn hash_bytes(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
+/// 없어진 파일은 None, 있는데 못 여는 파일은 오류.
+fn gone<T>(e: std::io::Error) -> Result<Option<T>> {
+    if e.kind() == std::io::ErrorKind::NotFound { Ok(None) } else { Err(ERR.into()) }
+}
+/// 글 대신 안내 한 줄만 든 메모.
+fn notice(m: &V, text: &str) -> V {
+    let at = Local::now().to_rfc3339();
+    json!({"v":1,"id":m["id"],"created":at,"edited":at,"written":at,"md":text,"md_changed":false,
+        "blocks":[{"id":Ulid::new().to_string(),"type":"paragraph","content":text}]})
+}
 /// Bytes a new memo is made from.
 pub(super) enum Attach {
     Image(Vec<u8>),
@@ -181,13 +191,38 @@ impl Store {
                 m["lockedBy"] = json!("user");
             }
         }
-        let s = Self { root, day, board };
+        let mut s = Self { root, day, board };
         if !s.board["memos"].is_array() {
             return Err(ERR.into());
         }
+        let made = s.recover();
         s.commit()?;
+        // 목록에 넣은 다음에 복구 기록을 마무리한다. 여기서 또 꺼져도 다음에 한 번 더 할 뿐이다.
+        for m in &made {
+            let _ = s.memo(m);
+        }
         let _ = s.scan_todos();
         Ok(s)
+    }
+    /// FR-08: 새 메모의 글은 썼지만 판 목록에 넣기 전에 꺼졌으면, 복구 기록에 적힌 대로 판에 다시 넣는다.
+    /// 복구 기록은 목록을 쓴 뒤 바로 지우므로, 지운 메모가 되살아나지는 않는다.
+    fn recover(&mut self) -> Vec<V> {
+        let mut made = vec![];
+        for path in fs::read_dir(self.dir(&self.day).join("memos")).into_iter().flatten().flatten().map(|e| e.path()) {
+            if path.extension().is_none_or(|e| e != "pending") {
+                continue;
+            }
+            let Ok(j) = read(&path) else { continue };
+            let m = &j["memo"];
+            if !m.is_object() || self.path(m).ok().map(|p| p.with_extension("pending")) != Some(path) {
+                continue;
+            }
+            if self.item(m["id"].as_str().unwrap_or("")).is_err() {
+                self.board["memos"].as_array_mut().expect("memos").push(m.clone());
+            }
+            made.push(m.clone());
+        }
+        made
     }
     pub fn dir(&self, day: &str) -> PathBuf {
         self.root.join("days").join(day)
@@ -209,6 +244,10 @@ impl Store {
         let home = m["home"].as_str().filter(|s| valid_day(s)).ok_or(ERR)?;
         Ok(self.dir(home).join("memos").join(id))
     }
+    /// 한 메모의 글. 파일이 없어졌으면 남은 쪽으로 채운다. 잠깐 못 여는 것(백신·동기화)은 없어진 것이 아니므로 오류다.
+    /// - `.md`만 없음: 블록은 그대로 보이고 `md_missing`. 화면이 글을 다시 만들어 저장한다.
+    /// - `.blocks.json`만 없거나 깨짐: 밖에서 고친 `.md`처럼 다시 읽는다.
+    /// - 둘 다 없음: 못 찾았다고 적힌 메모가 된다.
     pub fn memo(&self, m: &V) -> Result<V> {
         let p = self.path(m)?;
         let pending = p.with_extension("pending");
@@ -221,10 +260,27 @@ impl Store {
             write(&p.with_extension("blocks.json"), &j["doc"])?;
             fs::remove_file(pending).map_err(|_| ERR)?;
         }
-        let mut doc = read(p.with_extension("blocks.json"))?;
-        let md = fs::read_to_string(p.with_extension("md")).map_err(|_| ERR)?;
-        doc["md_changed"] = json!(hash(&md) != doc["mdHash"]);
-        doc["md"] = json!(md);
+        let md = fs::read_to_string(p.with_extension("md")).map(Some).or_else(gone)?;
+        let doc = fs::read(p.with_extension("blocks.json")).map(Some).or_else(gone)?;
+        let doc = doc.and_then(|b| serde_json::from_slice::<V>(&b).ok()).filter(|d| d["blocks"].is_array());
+        let mut doc = match (doc, md) {
+            (Some(mut doc), Some(md)) => {
+                doc["md_changed"] = json!(hash(&md) != doc["mdHash"]);
+                doc["md"] = json!(md);
+                doc
+            }
+            (Some(mut doc), None) => {
+                doc["md_changed"] = json!(false);
+                doc["md_missing"] = json!(true);
+                doc["md"] = json!("");
+                doc
+            }
+            (None, Some(md)) => {
+                let at = p.with_extension("md").metadata().and_then(|v| v.modified()).map_or_else(|_| Local::now(), Into::into).to_rfc3339();
+                json!({"v":1,"id":m["id"],"created":at,"edited":at,"written":at,"blocks":[],"md":md,"md_changed":true})
+            }
+            (None, None) => notice(m, "이 메모의 글 파일을 찾을 수 없어요"),
+        };
         doc.as_object_mut()
             .ok_or(ERR)?
             .extend(m.as_object().ok_or(ERR)?.clone());
@@ -232,6 +288,17 @@ impl Store {
             doc["lockedBy"] = json!("user");
         }
         Ok(doc)
+    }
+    /// 판에 그릴 메모. 하나를 못 읽어도 판은 열린다. 원래 글을 덮지 않게 편집은 잠가 보인다.
+    pub fn shown(&self, m: &V) -> V {
+        self.memo(m).unwrap_or_else(|_| {
+            let mut doc = notice(m, "지금은 이 메모를 읽을 수 없어요. 잠시 뒤 다시 켜 보세요");
+            for (k, v) in m.as_object().into_iter().flatten() {
+                doc[k] = v.clone();
+            }
+            doc["editLock"] = json!(true);
+            doc
+        })
     }
     pub fn load(&self, day: Option<String>) -> Result<V> {
         let day = day.unwrap_or(self.day.clone());
@@ -245,7 +312,7 @@ impl Store {
         };
         if b["memos"].as_array().ok_or(ERR)?.len() <= 200 {
             for m in b["memos"].as_array_mut().ok_or(ERR)? {
-                *m = self.memo(m)?
+                *m = self.shown(m)
             }
         }
         b["today"] = json!(self.day);
@@ -321,12 +388,14 @@ impl Store {
             json!([{"id":bid,"type":"paragraph","content":text}])
         };
         sensitive::protect(&mut m, &self.parts(&text)?);
+        // 판 목록까지 쓴 뒤에 복구 기록을 지운다. 그 전에 꺼지면 다음에 켤 때 되살린다(recover).
         self.save_doc(&m, blocks, &text, None)?;
         self.board["memos"]
             .as_array_mut()
             .ok_or(ERR)?
             .push(m.clone());
         self.commit()?;
+        let _ = fs::remove_file(self.path(&m)?.with_extension("pending"));
         super::index::maintain(self, Some(&id));
         self.memo(&m)
     }
@@ -343,10 +412,13 @@ impl Store {
         };
         let doc = json!({"v":1,"id":m["id"],"created":previous.map(|v| &v["created"]).unwrap_or(&now),"edited":now,"written":written,"mdHash":hash(md),"blocks":blocks});
         let journal = p.with_extension("pending");
-        write(&journal, &json!({"doc":doc,"md":md}))?;
+        let new = previous.is_none();
+        write(&journal, &if new { json!({"doc":doc,"md":md,"memo":m}) } else { json!({"doc":doc,"md":md}) })?;
         atomic(&p.with_extension("md"), md.as_bytes())?;
         write(&p.with_extension("blocks.json"), &doc)?;
-        fs::remove_file(journal).map_err(|_| ERR)?;
+        if !new {
+            fs::remove_file(journal).map_err(|_| ERR)?;
+        }
         self.track(m, &doc["blocks"]);
         Ok(())
     }
@@ -449,6 +521,10 @@ impl Store {
         let id = source["id"].as_str().ok_or(ERR)?;
         let current = self.item(id).ok().cloned();
         let mut doc = self.memo(current.as_ref().unwrap_or(source))?;
+        // 검사할 글이 없으면 보내지 않는다.
+        if doc["md_missing"] == true {
+            return Err(ERR.into());
+        }
         let md = doc["md"].as_str().ok_or(ERR)?;
         if current.is_some() {
             self.protect_current(id, md)?;
@@ -464,7 +540,9 @@ impl Store {
         let m = self.item(id)?;
         let old = self.memo(m)?;
         // FR-61: 외부 Markdown 재해석은 원문을 바꾸지 않는다.
-        if old["md_changed"] != true || md != expected {
+        // 없어진 .md를 같은 블록으로 다시 쓰는 것도 마찬가지다.
+        let same = (old["md_changed"] == true && md == expected) || (old["md_missing"] == true && blocks == old["blocks"]);
+        if !same {
             editable(m)?;
         }
         if old["md"] != expected {
@@ -682,6 +760,70 @@ mod tests {
         let url = s.save_image(id, b"GIF89a").unwrap();
         assert_eq!(s.image(id, &url).unwrap(), b"GIF89a");
         assert!(s.image(id, "../images/../../secret.png").is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR08_new_memo_survives_a_stop_before_the_board_is_written() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let a = s.create(json!({"x":1,"y":2}), "text", json!("먼저")).unwrap();
+        assert!(!s.path(&a).unwrap().with_extension("pending").exists());
+        // 목록을 쓰기 직전에 꺼진 모양: 글과 복구 기록만 있고 판에는 없다.
+        let before = s.board.clone();
+        let mut m = before["memos"][0].clone();
+        let id = format!("m_{}", Ulid::new());
+        m["id"] = json!(id);
+        m["color"] = json!("green");
+        s.save_doc(&m, json!([]), "꺼지기 직전", None).unwrap();
+        for _ in 0..2 {
+            let s = Store::open(dir.clone()).unwrap();
+            let all = s.load(None).unwrap()["memos"].as_array().unwrap().clone();
+            assert_eq!(all.len(), 2);
+            assert_eq!((&all[1]["md"], &all[1]["color"]), (&json!("꺼지기 직전"), &json!("green")));
+            assert!(!s.path(&m).unwrap().with_extension("pending").exists());
+        }
+        // 지운 메모는 돌아오지 않는다.
+        Store::open(dir.clone()).unwrap().trash(&id, false).unwrap();
+        assert_eq!(Store::open(dir.clone()).unwrap().items().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR61_board_opens_without_a_memo_file() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let mut make = |t: &str| s.create(json!({"x":1,"y":2}), "text", json!(t)).unwrap();
+        let (a, b, c, d, e) = (make("하나"), make("둘"), make("셋"), make("넷"), make("다섯"));
+        let file = |m: &V, ext: &str| s.path(m).unwrap().with_extension(ext);
+        fs::remove_file(file(&a, "md")).unwrap();
+        fs::remove_file(file(&b, "blocks.json")).unwrap();
+        fs::write(file(&c, "blocks.json"), "{").unwrap();
+        fs::remove_file(file(&d, "md")).unwrap();
+        fs::remove_file(file(&d, "blocks.json")).unwrap();
+        // 있는데 읽을 수 없는 파일.
+        fs::remove_file(file(&e, "md")).unwrap();
+        fs::create_dir(file(&e, "md")).unwrap();
+        let mut s = Store::open(dir.clone()).unwrap();
+        let all = s.load(None).unwrap()["memos"].as_array().unwrap().clone();
+        assert_eq!(all.len(), 5);
+        assert_eq!((&all[0]["md_missing"], &all[0]["blocks"]), (&json!(true), &a["blocks"]));
+        for (m, t) in [(&all[1], "둘"), (&all[2], "셋")] {
+            assert_eq!((&m["md"], &m["md_changed"]), (&json!(t), &json!(true)));
+        }
+        assert!(all[3]["md"].as_str().unwrap().contains("찾을 수 없어요"));
+        assert_eq!(all[4]["editLock"], true);
+        // 못 읽는 메모는 덮어쓰지 않고, AI에도 글 없는 메모를 보내지 않는다.
+        assert!(s.save(e["id"].as_str().unwrap(), json!([]), "새 글", all[4]["md"].as_str().unwrap()).is_err());
+        assert!(s.for_ai(&a).is_err());
+        // 잠근 메모라도 없어진 .md는 같은 블록으로 다시 쓴다. 다른 글로는 못 바꾼다.
+        let id = a["id"].as_str().unwrap();
+        s.patch(vec![json!({"id":id,"editLock":true})]).unwrap();
+        assert!(s.save(id, json!([]), "딴 글", "").is_err());
+        let healed = s.save(id, a["blocks"].clone(), "하나", "").unwrap();
+        assert_eq!((&healed["md"], healed.get("md_missing")), (&json!("하나"), None));
+        // 하루도 넘어간다.
+        fs::remove_dir(s.path(&e).unwrap().with_extension("md")).unwrap();
+        let next = (chrono::NaiveDate::parse_from_str(&s.day, "%Y-%m-%d").unwrap() + chrono::Duration::days(1)).to_string();
+        s.roll(&next, 240).unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

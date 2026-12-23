@@ -35,7 +35,7 @@ function monthDay(today: string, m: number, d: number) {
 const DATE =
   "(?:(오늘|내일|모레|글피)|(?:(다음\\s*주|담주|이번\\s*주)\\s*)?([월화수목금토일])요일|(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일|(?<!\\d)(\\d{1,2})\\/(\\d{1,2})(?![\\d/])|(?<![\\d월/])(\\d{1,2})\\s*일)";
 const TIME =
-  "(?:\\s*(오전|오후)?\\s*(\\d{1,2})(?::(\\d{2})(?!\\d)|시(?:\\s*(?:(\\d{1,2})분|(반)))?)(?:\\s*[~–-]\\s*(\\d{1,2}):(\\d{2}))?)?";
+  "(?:\\s*(오전|오후)?\\s*(\\d{1,2})(?::(\\d{2})(?!\\d)|시(?!간)(?:\\s*(?:(\\d{1,2})분|(반)))?)(?:\\s*[~–-]\\s*(\\d{1,2}):(\\d{2}))?)?";
 const TAIL = "(\\s*(?:전까지|까지|마감))?";
 const RE = new RegExp(DATE + TIME + TAIL, "g");
 
@@ -82,6 +82,14 @@ function scan(text: string, today: string): Found[] {
   return out;
 }
 
+/** "10분 뒤", "1시간 반 후"처럼 지금부터 얼마 뒤. 분으로, 하루 안의 것만. */
+const LATER = /(?<![\d.]|시\s*)(?:(\d{1,2})\s*시간(?:\s*(?:(\d{1,2})\s*분|(반)))?|(\d{1,3})\s*분)\s*(?:뒤|후)(?:에|쯤|까지)?(?![가-힣])/g;
+export function laters(text: string): number[] {
+  return [...text.matchAll(LATER)]
+    .map(([, h, m, half, only]) => (only ? Number(only) : Number(h) * 60 + (half ? 30 : Number(m ?? 0))))
+    .filter((n) => n > 0 && n <= 24 * 60);
+}
+
 /** 글에 든 날짜 표현. 시험과 다른 모듈이 쓰는 모양. */
 export function whens(text: string, today: string): When[] {
   return scan(text, today).map(({ day, min, deadline }) => (min === undefined ? { day, deadline } : { day, min, deadline }));
@@ -113,9 +121,12 @@ export function nextActions(
   md: string,
   o: { today: string; now: Date; asked: string[]; open: [number, number] },
 ): Offer[] {
-  const found = scan(md, o.today);
+  // 종 메뉴의 "10분 뒤"와 같다: 적은 때부터 세고, 5분 먼저 알리지 않는다.
+  const later = laters(md).sort((a, b) => a - b).find((n) => !o.asked.includes("later " + n));
+  const text = md.replace(LATER, (s) => " ".repeat(s.length));
+  const found = scan(text, o.today);
   // 날짜에 붙은 시각은 오늘 시각으로 다시 세지 않는다.
-  let rest = md;
+  let rest = text;
   for (const f of [...found].reverse()) rest = rest.slice(0, f.from) + " ".repeat(f.to - f.from) + rest.slice(f.to);
   const items: Found[] = [
     ...found,
@@ -138,7 +149,11 @@ export function nextActions(
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const out: Offer[] = [];
   const c = candidates[0];
-  if (c) {
+  if (later !== undefined) {
+    const at = new Date(o.now.getTime() + later * 60000);
+    const label = (at.getDate() === o.now.getDate() ? "" : "내일 ") + hh(at.getHours() * 60 + at.getMinutes()) + " 알림";
+    out.push({ kind: "alarm", key: "later " + later, at, label });
+  } else if (c) {
     const todayLabel = c.f.day === o.today;
     out.push({ kind: "alarm", key: c.key, at: c.at, label: `${todayLabel ? "" : dayLabel(c.f.day) + " "}${hh(c.alarmMin)} 알림` });
     const start = c.f.min;

@@ -97,10 +97,10 @@ pub fn update(s: &Store, id: &str, md: &str) {
     }
     if Connection::open(path(s))
         .and_then(|c| {
-            c.execute("UPDATE notes SET body=?,links=? WHERE id=?", params![plain(md), links(md), id])?;
-            Ok(())
+            c.execute("UPDATE notes SET body=?,links=? WHERE id=?", params![plain(md), links(md), id])
         })
-        .is_err()
+        // 색인에 없던 메모(파일이 없어 건너뛴 것)면 다음 찾기에서 다시 만든다.
+        .map_or(true, |rows| rows == 0)
     {
         invalidate(s)
     }
@@ -121,17 +121,34 @@ pub fn search(s: &Store, q: &str) -> Result<Vec<V>> {
     schema(&tx).map_err(|_| ERR)?;
     // 넘어온 메모는 여러 날에 있다. 슬라이드는 한 번만 연다.
     let mut seen = std::collections::HashMap::new();
+    // 못 읽는 메모 하나 때문에 나머지까지 못 찾으면 안 된다. 그것만 건너뛴다.
+    // 없어진 파일이 아니라 잠깐 못 연 것이면(동기화, 백신) 이 색인을 남기지 않고 다음에 다시 만든다.
+    let mut again = false;
     for d in s.dates() {
-        let board = read(s.dir(&d).join("board.json"))?;
-        for m in board["memos"].as_array().ok_or(ERR)? {
-            let id = m["id"].as_str().ok_or(ERR)?;
-            let md = fs::read_to_string(s.path(m)?.with_extension("md")).map_err(|_| ERR)?;
+        let Ok(board) = read(s.dir(&d).join("board.json")) else {
+            again = true;
+            continue;
+        };
+        for m in board["memos"].as_array().into_iter().flatten() {
+            let (Some(id), Ok(file)) = (m["id"].as_str(), s.path(m)) else { continue };
+            let md = match fs::read_to_string(file.with_extension("md")) {
+                Ok(md) => md,
+                Err(e) => {
+                    again |= e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32);
+                    continue;
+                }
+            };
             let text = seen.entry(id.to_owned()).or_insert_with(|| slide(s, m));
             insert(&tx, id, &d, &md, text).map_err(|_| ERR)?;
         }
     }
     tx.commit().map_err(|_| ERR)?;
-    query(&c, q).map_err(|_| ERR.into())
+    let rows = query(&c, q).map_err(|_| ERR.into());
+    drop(c);
+    if again {
+        invalidate(s)
+    }
+    rows
 }
 /// FR-69: 질문의 말마다 찾아 많이 걸린 메모부터. 같은 메모가 여러 날에 있으면 가장 최근 날.
 pub fn candidates(s: &Store, terms: &[String], limit: usize) -> Result<Vec<(String, String)>> {
@@ -207,6 +224,22 @@ mod tests {
         assert_eq!(hit["text"], "사내 포털");
         assert_eq!(hit["at"], json!([0, 0]));
         assert!(ids("**").is_empty());
+    }
+    #[test]
+    fn FR13_one_unreadable_memo_does_not_hide_the_rest() {
+        let dir = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let lost = s.create(json!({"x":0,"y":0}), "text", json!("회의 메모 하나")).unwrap();
+        s.create(json!({"x":0,"y":0}), "text", json!("회의 메모 둘")).unwrap();
+        fs::remove_file(s.path(&lost).unwrap().with_extension("md")).unwrap();
+        // 읽을 수 없는 판도 하나.
+        fs::create_dir_all(s.dir("2026-01-02")).unwrap();
+        fs::write(s.dir("2026-01-02").join("board.json"), "{").unwrap();
+        invalidate(&s);
+        for _ in 0..2 {
+            assert_eq!(search(&s, "회의 메모").unwrap().len(), 1);
+        }
+        let _ = fs::remove_dir_all(dir);
     }
     /// Q59: 예전 모양의 `index.sqlite`가 남아 있어도 새 색인으로 찾고 예전 파일은 지운다.
     #[test]

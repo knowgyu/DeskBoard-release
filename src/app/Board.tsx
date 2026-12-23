@@ -46,7 +46,7 @@ export function Board() {
   const ai = useAi(day?.today);
   const [splitting, splitFor] = useState<string>();
   const bands = useLift(desk, !!day && !past && !splitting);
-  const dock = useDocks({ v, today: !!day && !past, say });
+  const dock = useDocks({ v, today: !!day && !past, say, raised: desk.raised });
   const [keys, showKeys] = useState(false);
 
   async function archive(op: string, date = "", id?: string) {
@@ -204,6 +204,7 @@ export function Board() {
                 past={past ? day.day : undefined}
                 bring={() => archive("bring", day.day, m.id)}
                 selected={chosen || find.hits.some((h) => h.id === m.id && h.day === day.day)}
+                raised={desk.raised?.id === m.id}
                 arrange={memos.arrange}
                 selectionCount={chosen ? selectionCount : 0}
                 blocked={() => say(LOCKED)}

@@ -36,6 +36,8 @@ export type CardProps = {
   blocked: () => void;
   bring: () => void;
   selected: boolean;
+  /** 찾기·알림으로 데려와 잠깐 맨 앞에 보이는 메모. */
+  raised?: boolean;
   patch: (c: Partial<Layout>) => void;
   back?: () => void;
   remove: () => void;
@@ -64,6 +66,7 @@ export function Card({
   edit,
   start,
   selected,
+  raised,
   past,
   bring,
   blocked,
@@ -198,7 +201,7 @@ export function Card({
         // 편집 중에는 정한 높이를 최소로 두고 글만큼 늘어난다(코드 블록이 메모 밖으로 넘치지 않게).
         height: start && !long.current ? undefined : (m.h ?? undefined),
         minHeight: start && !long.current && m.h ? m.h : undefined,
-        zIndex: start ? 99999 : m.z,
+        zIndex: start ? 99999 : raised ? 100000 : m.z,
         background: "var(--memo-" + m.color + ")",
         color: "var(--memo-" + m.color + "-ink)",
       }}

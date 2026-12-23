@@ -71,6 +71,7 @@ export function useFind(desk: Desk, showArchive: () => void) {
     desk.set(d);
     desk.view(centered(m));
     desk.select([m.id]);
+    desk.raise({ id: m.id });
   }
   useEffect(() => {
     cursor.current = 0;
@@ -98,6 +99,7 @@ export function useFind(desk: Desk, showArchive: () => void) {
         results([...here, ...r.filter((h) => h.day === day.day && ids.has(h.id) && !found.has(h.id))]);
         others(new Set(r.filter((h) => !ids.has(h.id)).map((h) => h.id)).size);
       })
+      .catch(() => live && desk.say("다른 날은 찾지 못했어요"))
       .finally(() => {
         clearTimeout(slow);
         if (live) prepare(false);

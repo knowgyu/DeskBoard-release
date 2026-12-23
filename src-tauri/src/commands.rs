@@ -265,7 +265,7 @@ pub async fn bodies(db: Db<'_>, day: String, ids: Vec<String>) -> Result<Vec<V>>
     items
         .iter()
         .filter(|m| lookup.contains(m["id"].as_str().unwrap_or("")))
-        .map(|m| s.memo(m))
+        .map(|m| Ok(s.shown(m)))
         .collect()
 }
 
