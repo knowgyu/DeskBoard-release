@@ -42,6 +42,8 @@ struct State {
     zoomed: bool,
     since: Instant,
     aim: Aim,
+    /// 창을 끌고 있어 판의 상단 고정을 잠깐 풀어 두었다.
+    lowered: bool,
     open: bool,
     pill: isize,
     drag_timer: usize,
@@ -305,8 +307,10 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, _: i32, _
                 pill(s, None);
                 let at = cursor(&s.app);
                 let put = aimed(s, at) >= 1.;
+                let done = put.then(|| (s.app.clone(), hold(s, h), at));
+                lower(s, false);
                 s.moving = 0;
-                put.then(|| (s.app.clone(), hold(s, h), at))
+                done
             }).flatten();
             if let Some((app, r, at)) = put { placed(&app, h, r, at) }
         }
@@ -318,20 +322,53 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, _: i32, _
         _ => {}
     }
 }
+fn topmost(h: isize) -> bool {
+    unsafe { GetWindowLongW(h as HWND, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
+}
+/// 상단 고정한 판 위로 창을 끌면 창이 판 뒤로 숨는다. 판 위에 있는 동안만 고정을 풀고 창을 앞에 두고, 벗어나거나 놓으면 다시 고정한다.
+fn lower(s: &mut State, on: bool) {
+    let b = board(&s.app);
+    if on == s.lowered || (on && (!topmost(b) || topmost(s.moving))) { return }
+    let stay = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe {
+        // 고정만 풀어 다른 창들보다는 위에 두고, 끄는 창만 그 위로 올린다.
+        SetWindowPos(b as HWND, if on { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, stay);
+        if on { SetWindowPos(s.moving as HWND, HWND_TOP, 0, 0, 0, 0, stay | SWP_ASYNCWINDOWPOS); }
+    }
+    s.lowered = on;
+}
+/// 고정한 판에 창이 가리지 않게, 커서가 판 옆에 있으면 창도 그 옆으로 비킨다.
+fn beside(to: Box4, board: Box4, cx: i32) -> Box4 {
+    if board.shared(&to) == 0 { return to }
+    if cx < board.x { return Box4 { x: board.x - to.w, ..to } }
+    if cx >= board.x + board.w { return Box4 { x: board.x + board.w, ..to } }
+    to
+}
 /// 끌고 있는 창을 판에 넣을 만큼 머물렀는지 0~1. 넣을 수 없는 자리나 창이면 0.
 fn aimed(s: &mut State, c: POINT) -> f32 {
     let slack = (14. * scale(&s.app)) as i32;
     let fill = s.aim.step((c.x, c.y), s.since.elapsed().as_millis() as u64, slack);
-    if fill < HINT { return 0. }
+    // 고정한 판에 그냥 놓으면 창이 판 뒤로 사라진다. 그래서 기다리지 않고 놓는 대로 넣는다.
+    if fill < HINT && !s.lowered { return 0. }
     // 가장자리를 끌어 크기를 바꾸는 중이면 넣지 않는다.
     let now = rect(s.moving);
     let sized = !s.zoomed && (now.w - s.before.w).abs() + (now.h - s.before.h).abs() > 40 && (now.x, now.y) == (s.before.x, s.before.y);
-    if sized || refuse(s, s.moving) == Some("") || !board_under(board(&s.app), s.moving, c) { 0. } else { fill }
+    if sized || refuse(s, s.moving) == Some("") || !board_under(board(&s.app), s.moving, c) { 0. } else if s.lowered { 1. } else { fill }
 }
 unsafe extern "system" fn on_drag(_: HWND, _: u32, _: usize, _: u32) {
     with(|s| {
         if s.moving == 0 { return }
+        if IsWindow(s.moving as HWND) == 0 {
+            // 끌던 창이 닫히면 끝 신호가 오지 않는다.
+            s.moving = 0;
+            KillTimer(null_mut(), s.drag_timer);
+            s.drag_timer = 0;
+            pill(s, None);
+            return lower(s, false);
+        }
         let c = cursor(&s.app);
+        let over = board_under(board(&s.app), s.moving, c);
+        lower(s, over);
         let fill = aimed(s, c);
         FILL.set(fill);
         pill(s, (fill > 0.).then_some(c));
@@ -465,7 +502,9 @@ fn act(app: &AppHandle, op: &str, v: &V) -> V {
     let at = |s: &State| s.held.iter().find(|x| x.hwnd == id).map(|x| {
         let c = cursor(&s.app);
         let g = v["grab"].as_f64().unwrap_or(0.5).clamp(0., 1.);
-        Box4 { x: c.x - (x.home.w as f64 * g) as i32, y: c.y - 14, ..x.home }
+        let to = Box4 { x: c.x - (x.home.w as f64 * g) as i32, y: c.y - 14, ..x.home };
+        let b = board(&s.app);
+        if topmost(b) { beside(to, rect(b), c.x) } else { to }
     });
     match op {
         // 시험: 화면이 잠겨 픽셀을 못 볼 때 Windows가 받아들인 네모로 확인한다.
@@ -538,7 +577,7 @@ pub fn init(app: &AppHandle, root: &Path, on: bool) {
     rescue(&file);
     STATE.with(|s| *s.borrow_mut() = Some(State {
         app: app.clone(), file, held: vec![], hooks: vec![], moving: 0, before: Box4 { x: 0, y: 0, w: 0, h: 0 }, zoomed: false,
-        since: Instant::now(), aim: Aim::default(), open: false, pill: 0, drag_timer: 0, watch_timer: 0, guarded: false,
+        since: Instant::now(), aim: Aim::default(), lowered: false, open: false, pill: 0, drag_timer: 0, watch_timer: 0, guarded: false,
     }));
     // 시험용 앱이 사용자가 끄는 창을 받지 않게 한다.
     if app.state::<super::probe::Probe>().0.is_none() || test_file(app).is_some() { enable(app, on) }
@@ -548,6 +587,15 @@ pub fn init(app: &AppHandle, root: &Path, on: bool) {
 mod tests {
     use super::*;
     const W: Box4 = Box4 { x: 100, y: 100, w: 900, h: 600 };
+    #[test]
+    fn fr74_taken_out_window_stays_clear_of_a_pinned_board() {
+        let board = Box4 { x: 1920, y: 0, w: 1920, h: 1080 };
+        assert_eq!(beside(Box4 { x: 1500, ..W }, board, 1900), Box4 { x: 1020, ..W });
+        assert_eq!(beside(Box4 { x: 3500, ..W }, board, 3900), Box4 { x: 3840, ..W });
+        assert_eq!(beside(W, board, 500), W);
+        // 판 위아래로 뺄 때는 옆으로 밀지 않는다.
+        assert_eq!(beside(Box4 { x: 2000, ..W }, board, 2400), Box4 { x: 2000, ..W });
+    }
     #[test]
     fn fr74_parks_where_no_monitor_shows_it() {
         let one = [Box4 { x: 0, y: 0, w: 1920, h: 1080 }];
