@@ -22,13 +22,31 @@ pub fn read(path: impl AsRef<Path>) -> Result<V> {
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or(ERR)?;
     fs::create_dir_all(dir).map_err(|_| ERR)?;
+    super::backup::keep(path);
     let tmp = dir.join(format!("{}.tmp", Ulid::new()));
-    let mut f = fs::File::create_new(&tmp).map_err(|_| ERR)?;
-    f.write_all(bytes)
-        .and_then(|_| f.sync_all())
-        .map_err(|_| ERR)?;
-    drop(f);
-    fs::rename(&tmp, path).map_err(|_| ERR.into())
+    let done = (|| {
+        let mut f = fs::File::create_new(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        patient(|| fs::rename(&tmp, path))
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done.map_err(|_| ERR.into())
+}
+/// 백신·동기화 프로그램이 파일을 잠깐 잡고 있으면 조금 기다렸다 다시 한다(모두 0.3초 안).
+pub(super) fn patient<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    // 5: 거부됨(바꿔 넣을 파일을 누가 열고 있음), 32·33: 다른 프로그램이 쓰는 중.
+    let busy = |e: &std::io::Error| matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    for ms in [10, 20, 40, 80, 150] {
+        match f() {
+            Err(e) if busy(&e) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            r => return r,
+        }
+    }
+    f()
 }
 pub fn write(path: &Path, v: &V) -> Result<()> {
     atomic(path, v.to_string().as_bytes())
@@ -59,6 +77,10 @@ pub struct Store {
     pub root: PathBuf,
     pub day: String,
     pub board: V,
+    /// 색인을 따로 만드는 동안 바뀐 것(index.rs).
+    pub(super) indexing: std::cell::RefCell<Option<super::index::Changes>>,
+    /// 잠깐 못 읽은 메모가 있는 색인이다. 한 번 쓰고 다시 만든다.
+    pub(super) partial: std::cell::Cell<bool>,
 }
 impl Store {
     pub fn file_path(&self, id: &str) -> Result<PathBuf> {
@@ -145,7 +167,12 @@ impl Store {
         let home = m["home"].as_str().filter(|s| valid_day(s)).ok_or(ERR)?;
         fs::read(self.dir(home).join("images").join(name)).map_err(|_| ERR.into())
     }
+    /// 판 없이 파일만 읽는 쪽(색인 만들기)이 쓴다. 저장하지 않는다.
+    pub(super) fn reader(root: &Path) -> Self {
+        Self { root: root.into(), day: String::new(), board: V::Null, indexing: Default::default(), partial: Default::default() }
+    }
     pub fn open(root: PathBuf) -> Result<Self> {
+        super::backup::resume(&root);
         if let Ok(entries) = fs::read_dir(root.join("trash")) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -162,7 +189,7 @@ impl Store {
                         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                         .is_some_and(|t| Local::now().signed_duration_since(t).num_days() >= 30)
                     {
-                        let _ = fs::remove_file(path);
+                        let _ = super::backup::remove(&path);
                     }
                 }
             }
@@ -191,7 +218,7 @@ impl Store {
                 m["lockedBy"] = json!("user");
             }
         }
-        let mut s = Self { root, day, board };
+        let mut s = Self { root, day, board, indexing: Default::default(), partial: Default::default() };
         if !s.board["memos"].is_array() {
             return Err(ERR.into());
         }
@@ -258,10 +285,10 @@ impl Store {
                 j["md"].as_str().ok_or(ERR)?.as_bytes(),
             )?;
             write(&p.with_extension("blocks.json"), &j["doc"])?;
-            fs::remove_file(pending).map_err(|_| ERR)?;
+            super::backup::remove(&pending).map_err(|_| ERR)?;
         }
-        let md = fs::read_to_string(p.with_extension("md")).map(Some).or_else(gone)?;
-        let doc = fs::read(p.with_extension("blocks.json")).map(Some).or_else(gone)?;
+        let md = patient(|| fs::read_to_string(p.with_extension("md"))).map(Some).or_else(gone)?;
+        let doc = patient(|| fs::read(p.with_extension("blocks.json"))).map(Some).or_else(gone)?;
         let doc = doc.and_then(|b| serde_json::from_slice::<V>(&b).ok()).filter(|d| d["blocks"].is_array());
         let mut doc = match (doc, md) {
             (Some(mut doc), Some(md)) => {
@@ -536,8 +563,38 @@ impl Store {
         }
         Ok(doc)
     }
+    fn unsaved_path(&self) -> PathBuf {
+        self.root.join(".deskboard/unsaved.json")
+    }
+    /// 저장이 막힌 글을 옆 파일에 적는다. 앱이 꺼져도 다음에 켤 때 이어서 저장한다(화면의 keep.ts). null이면 지운다.
+    pub fn hold(&self, id: &str, value: V) -> Result<()> {
+        if !valid_id(id) {
+            return Err(ERR.into());
+        }
+        let mut all = self.unsaved();
+        let map = all.as_object_mut().ok_or(ERR)?;
+        if value.is_null() {
+            map.remove(id);
+        } else {
+            map.insert(id.into(), value);
+        }
+        if map.is_empty() {
+            return patient(|| match fs::remove_file(self.unsaved_path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }).map_err(|_| ERR.into());
+        }
+        write(&self.unsaved_path(), &all)
+    }
+    pub fn unsaved(&self) -> V {
+        read(self.unsaved_path()).ok().filter(V::is_object).unwrap_or_else(|| json!({}))
+    }
     pub fn save(&mut self, id: &str, blocks: V, md: &str, expected: &str) -> Result<V> {
-        let m = self.item(id)?;
+        let gone = |_| {
+            let deleted = valid_id(id) && self.root.join("trash").join(format!("{id}.json")).exists();
+            if deleted { "지운 메모예요" } else { "판에 없는 메모예요" }
+        };
+        let m = self.item(id).map_err(gone)?;
         let old = self.memo(m)?;
         // FR-61: 외부 Markdown 재해석은 원문을 바꾸지 않는다.
         // 없어진 .md를 같은 블록으로 다시 쓰는 것도 마찬가지다.
@@ -600,7 +657,7 @@ impl Store {
                 .push(entry["memo"].clone());
             self.commit()?;
             super::index::maintain(self, Some(&id));
-            fs::remove_file(file).map_err(|_| ERR.into())
+            super::backup::remove(&file).map_err(|_| ERR.into())
         } else {
             let m = self.item(id)?;
             editable(m)?;
@@ -785,6 +842,40 @@ mod tests {
         // 지운 메모는 돌아오지 않는다.
         Store::open(dir.clone()).unwrap().trash(&id, false).unwrap();
         assert_eq!(Store::open(dir.clone()).unwrap().items().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR08_waits_for_a_file_someone_holds_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let m = s.create(json!({"x":1,"y":2}), "text", json!("처음")).unwrap();
+        let id = m["id"].as_str().unwrap();
+        let md = s.path(&m).unwrap().with_extension("md");
+        let hold = |ms| {
+            let f = fs::OpenOptions::new().read(true).share_mode(0).open(&md).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                drop(f)
+            })
+        };
+        let t = hold(60);
+        s.save(id, json!([]), "하나", "처음").unwrap();
+        t.join().unwrap();
+        // 오래 잡고 있으면 실패하고, 풀린 뒤 같은 글을 기준으로 다시 저장된다. 임시 파일은 남기지 않는다.
+        let t = hold(900);
+        assert!(s.save(id, json!([]), "둘", "하나").is_err());
+        t.join().unwrap();
+        assert_eq!(s.save(id, json!([]), "셋", "하나").unwrap()["md"], "셋");
+        assert_eq!(s.save("m_none", json!([]), "", "").unwrap_err(), "판에 없는 메모예요");
+        s.hold(id, json!({"md":"막힌 글"})).unwrap();
+        assert_eq!(Store::open(dir.clone()).unwrap().unsaved()[id]["md"], "막힌 글");
+        s.hold(id, V::Null).unwrap();
+        assert!(!dir.join(".deskboard/unsaved.json").exists());
+        s.trash(id, false).unwrap();
+        assert_eq!(s.save(id, json!([]), "넷", "셋").unwrap_err(), "지운 메모예요");
+        let left = fs::read_dir(md.parent().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "tmp")).count();
+        assert_eq!(left, 0);
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

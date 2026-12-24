@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { api } from "../ipc";
+import { keeper, RETRYING } from "../memo/keep";
 import { Board } from "./Board";
 
 import "pretendard/dist/web/variable/pretendardvariable.css";
@@ -14,7 +15,12 @@ function App() {
     const fail = (e: PromiseRejectionEvent) =>
       setError(typeof e.reason === "string" ? e.reason : "저장할 수 없어요");
     window.addEventListener("unhandledrejection", fail);
-    return () => window.removeEventListener("unhandledrejection", fail);
+    // 막혔던 저장이 끝나면 안내도 거둔다.
+    const off = keeper.onRecovered(() => setError((e) => (e === RETRYING ? "" : e)));
+    return () => {
+      off();
+      window.removeEventListener("unhandledrejection", fail);
+    };
   }, []);
   return (
     <>

@@ -245,6 +245,8 @@ pub async fn install_update(app: AppHandle, expected: String) -> Result<()> {
             let _ = app.emit("update_status", u.view());
             return Err(INVALID.into());
         }
+        // 설치 파일이 앱을 닫기 전에 쓰던 글을 저장한다.
+        super::leave::settle(&app);
         Command::new(&path)
             .args(["/P", "/UPDATE", "/R"])
             .spawn()

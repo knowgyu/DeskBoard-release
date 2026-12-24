@@ -2,6 +2,7 @@ import { useLayoutEffect, useState, useRef } from "react";
 import type Editor from "./Editor";
 import type { Memo } from "../model";
 import { api } from "../ipc";
+import { keeper } from "../memo/keep";
 let ready: typeof Editor | undefined;
 let inputs = 0;
 const load = () => import("./Editor").then((m) => (ready = m.default));
@@ -58,7 +59,7 @@ export function Entry({
         );
         const md = linesMd(draft.current);
         changed({ ...memo, blocks, md });
-        void api.save(memo, blocks, md);
+        void keeper.save(memo, blocks, md, true);
       }
     };
   }, []);

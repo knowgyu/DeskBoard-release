@@ -1,7 +1,12 @@
 use super::store::{read, Result, Store, ERR};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
-use std::fs;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+    sync::Mutex,
+};
 use crate::core::{slide::words, snippet::{links, plain, window}};
 /// FR-73: `slide`는 보관한 PowerPoint 슬라이드 안의 글. 이 기기의 찾기에만 쓰고 AI로는 보내지 않는다.
 /// Q59: `body`는 Markdown 기호를 뺀 보이는 글, `links`는 링크 주소. 둘 다 찾는다.
@@ -57,7 +62,18 @@ fn forget(s: &Store) {
 fn path(s: &Store) -> std::path::PathBuf {
     s.root.join(".deskboard/search-2.sqlite")
 }
+/// 색인을 따로 만드는 동안(`ready`) 판에서 바뀐 것. 다 만든 뒤 이것만 고쳐 넣는다.
+#[derive(Default)]
+pub struct Changes {
+    /// 글이 바뀐 메모. 넘어온 메모는 지난 날의 줄도 고친다.
+    ids: HashSet<String>,
+    /// 폴더째 바뀌었다(백업 복원). 처음부터 다시 만든다.
+    all: bool,
+}
 pub fn invalidate(s: &Store) {
+    if let Some(c) = s.indexing.borrow_mut().as_mut() {
+        c.all = true;
+    }
     let _ = fs::remove_file(path(s));
     forget(s);
 }
@@ -92,6 +108,9 @@ pub fn maintain(s: &Store, id: Option<&str>) {
     }
 }
 pub fn update(s: &Store, id: &str, md: &str) {
+    if let Some(c) = s.indexing.borrow_mut().as_mut() {
+        c.ids.insert(id.into());
+    }
     if !path(s).exists() {
         return;
     }
@@ -109,46 +128,177 @@ pub fn search(s: &Store, q: &str) -> Result<Vec<V>> {
     if q.trim().is_empty() {
         return Ok(vec![]);
     }
-    if path(s).exists() {
-        if let Ok(rows) = Connection::open(path(s)).and_then(|c| query(&c, q)) {
-            return Ok(rows);
-        }
-        invalidate(s)
+    if let Some(rows) = existing(s, q) {
+        return Ok(rows);
     }
     invalidate(s);
-    let mut c = Connection::open(path(s)).map_err(|_| ERR)?;
-    let tx = c.transaction().map_err(|_| ERR)?;
-    schema(&tx).map_err(|_| ERR)?;
-    // 넘어온 메모는 여러 날에 있다. 슬라이드는 한 번만 연다.
-    let mut seen = std::collections::HashMap::new();
-    // 못 읽는 메모 하나 때문에 나머지까지 못 찾으면 안 된다. 그것만 건너뛴다.
-    // 없어진 파일이 아니라 잠깐 못 연 것이면(동기화, 백신) 이 색인을 남기지 않고 다음에 다시 만든다.
-    let mut again = false;
-    for d in s.dates() {
-        let Ok(board) = read(s.dir(&d).join("board.json")) else {
-            again = true;
-            continue;
-        };
-        for m in board["memos"].as_array().into_iter().flatten() {
-            let (Some(id), Ok(file)) = (m["id"].as_str(), s.path(m)) else { continue };
-            let md = match fs::read_to_string(file.with_extension("md")) {
-                Ok(md) => md,
-                Err(e) => {
-                    again |= e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32);
-                    continue;
-                }
-            };
-            let text = seen.entry(id.to_owned()).or_insert_with(|| slide(s, m));
-            insert(&tx, id, &d, &md, text).map_err(|_| ERR)?;
-        }
-    }
-    tx.commit().map_err(|_| ERR)?;
-    let rows = query(&c, q).map_err(|_| ERR.into());
-    drop(c);
-    if again {
+    let file = path(s);
+    let whole = build(&s.root, &s.dates(), &file)?;
+    let rows = Connection::open(&file).and_then(|c| query(&c, q)).map_err(|_| ERR.into());
+    if !whole {
         invalidate(s)
     }
     rows
+}
+/// 이미 있는 색인에서 찾는다. 없거나 깨졌으면 None.
+fn existing(s: &Store, q: &str) -> Option<Vec<V>> {
+    if !path(s).exists() {
+        return None;
+    }
+    let rows = Connection::open(path(s)).and_then(|c| query(&c, q)).ok();
+    if rows.is_none() {
+        invalidate(s)
+    }
+    rows
+}
+/// 읽을 메모 하나: id, 날, 판에 적힌 것.
+type Row = (String, String, V);
+/// 모든 날의 색인을 `file`에 새로 만든다. 판(Store)을 잡지 않아도 된다.
+/// 없어진 파일이 아니라 잠깐 못 연 것이 있으면(동기화, 백신) false: 이 색인은 남기지 않는다.
+fn build(root: &Path, dates: &[String], file: &Path) -> Result<bool> {
+    let _ = fs::remove_file(file);
+    let days = Store::reader(root);
+    let mut whole = true;
+    let mut rows: Vec<Row> = vec![];
+    for d in dates {
+        // 못 읽는 판이나 메모 하나 때문에 나머지까지 못 찾으면 안 된다. 그것만 건너뛴다.
+        let Ok(board) = read(days.dir(d).join("board.json")) else {
+            whole = false;
+            continue;
+        };
+        for m in board["memos"].as_array().into_iter().flatten() {
+            if let Some(id) = m["id"].as_str() {
+                rows.push((id.into(), d.clone(), m.clone()));
+            }
+        }
+    }
+    let mut c = Connection::open(file).map_err(|_| ERR)?;
+    // 만들다 꺼지면 버리고 다시 만드는 파일이다. 디스크에 닿기를 기다리지 않는다.
+    let _ = c.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;");
+    let tx = c.transaction().map_err(|_| ERR)?;
+    schema(&tx).map_err(|_| ERR)?;
+    // 넘어온 메모는 여러 날에 있다. 슬라이드는 한 번만 연다.
+    let mut slides: HashMap<String, String> = HashMap::new();
+    for part in rows.chunks(400) {
+        for ((id, d, m), md) in part.iter().zip(texts(root, part)) {
+            let md = match md {
+                Some(Ok(md)) => md,
+                Some(Err(e)) => {
+                    whole &= !matches!(e.raw_os_error(), Some(5 | 32));
+                    continue;
+                }
+                None => continue,
+            };
+            let text = slides.entry(id.clone()).or_insert_with(|| slide(&days, m));
+            insert(&tx, id, d, &md, text).map_err(|_| ERR)?;
+        }
+    }
+    tx.commit().map_err(|_| ERR)?;
+    drop(c);
+    // 제자리에 놓기 전에 디스크에 다 쓴다. 오래 걸릴 수 있어 판을 잡지 않은 여기서 한다.
+    fs::OpenOptions::new().write(true).open(file).and_then(|f| f.sync_all()).map_err(|_| ERR)?;
+    Ok(whole)
+}
+/// 메모 글을 넷이 나눠 읽는다. 처음 여는 파일은 백신이 하나하나 살펴 느리다.
+fn texts(root: &Path, rows: &[Row]) -> Vec<Option<std::io::Result<String>>> {
+    let size = rows.len().div_ceil(4).max(1);
+    std::thread::scope(|t| {
+        let jobs: Vec<_> = rows
+            .chunks(size)
+            .map(|part| {
+                t.spawn(move || {
+                    let days = Store::reader(root);
+                    part.iter().map(|(_, _, m)| Some(fs::read_to_string(days.path(m).ok()?.with_extension("md")))).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        jobs.into_iter().zip(rows.chunks(size)).flat_map(|(j, part)| j.join().unwrap_or_else(|_| part.iter().map(|_| None).collect())).collect()
+    })
+}
+/// 색인은 한 번에 하나만 만든다. 이것을 쥔 채 판을 잠깐씩 잡는다(반대 순서로는 잡지 않는다).
+static BUILD: Mutex<()> = Mutex::new(());
+/// 이것을 쥐고 있는 동안에는 색인을 만들지 않는다. 데이터 폴더를 통째로 옮길 때, 판을 잡기 전에 쥔다.
+pub fn still() -> std::sync::MutexGuard<'static, ()> {
+    BUILD.lock().unwrap_or_else(|e| e.into_inner())
+}
+/// 색인을 갖춘 다음 판을 잡고 f를 한다.
+pub fn found<T>(db: &Mutex<Store>, f: impl FnOnce(&Store) -> Result<T>) -> Result<T> {
+    ready(db)?;
+    let s = db.lock().map_err(|_| ERR)?;
+    let r = f(&s);
+    settle(&s);
+    r
+}
+/// 빠진 메모가 있는 색인이었으면 지워, 다음에 다시 만들게 한다.
+pub fn settle(s: &Store) {
+    if s.partial.take() {
+        invalidate(s)
+    }
+}
+/// 색인이 없으면 만든다. 읽는 동안 판을 잡지 않아, 그 사이에도 쓰고 저장할 수 있다.
+pub fn ready(db: &Mutex<Store>) -> Result<()> {
+    if path(&*db.lock().map_err(|_| ERR)?).exists() {
+        return Ok(());
+    }
+    let _one = still();
+    for _ in 0..3 {
+        let (root, day, dates, file) = {
+            let s = db.lock().map_err(|_| ERR)?;
+            if path(&s).exists() {
+                return Ok(());
+            }
+            forget(&s);
+            *s.indexing.borrow_mut() = Some(Changes::default());
+            (s.root.clone(), s.day.clone(), s.dates(), path(&s).with_extension("building"))
+        };
+        let built = build(&root, &dates, &file);
+        let s = db.lock().map_err(|_| ERR)?;
+        let changes = s.indexing.borrow_mut().take().unwrap_or_default();
+        // 그 사이 날이 바뀌었거나 폴더가 바뀌었으면 처음부터 다시 한다.
+        let moved = changes.all || s.root != root || s.day != day;
+        let done = match built {
+            Ok(whole) if !moved => catch_up(&s, &file, &changes).and_then(|_| {
+                fs::rename(&file, path(&s)).map_err(|_| ERR)?;
+                Ok(whole)
+            }),
+            Ok(_) => {
+                let _ = fs::remove_file(&file);
+                continue;
+            }
+            Err(e) => Err(e),
+        };
+        if done.is_err() {
+            let _ = fs::remove_file(&file);
+        }
+        // 못 읽은 메모가 있으면 이번에만 쓴다. 다음에 켤 때 다시 만든다.
+        s.partial.set(!done?);
+        return Ok(());
+    }
+    Ok(())
+}
+/// 만드는 동안 고친 글과, 오늘 판에 생기거나 없어진 메모를 맞춘다.
+fn catch_up(s: &Store, file: &Path, changes: &Changes) -> Result<()> {
+    let mut c = Connection::open(file).map_err(|_| ERR)?;
+    let tx = c.transaction().map_err(|_| ERR)?;
+    for id in &changes.ids {
+        let Ok(m) = s.item(id) else { continue };
+        let Ok(md) = fs::read_to_string(s.path(m)?.with_extension("md")) else { continue };
+        tx.execute("UPDATE notes SET body=?,links=? WHERE id=?", params![plain(&md), links(&md), id]).map_err(|_| ERR)?;
+    }
+    let known: HashSet<String> = tx
+        .prepare("SELECT id FROM notes WHERE day=?")
+        .and_then(|mut q| q.query_map([&s.day], |r| r.get(0))?.collect())
+        .map_err(|_| ERR)?;
+    let now: HashSet<&str> = s.items().iter().filter_map(|m| m["id"].as_str()).collect();
+    for id in known.iter().filter(|id| !now.contains(id.as_str())) {
+        tx.execute("DELETE FROM notes WHERE day=? AND id=?", params![s.day, id]).map_err(|_| ERR)?;
+    }
+    for m in s.items() {
+        let Some(id) = m["id"].as_str().filter(|id| !known.contains(*id)) else { continue };
+        let Ok(md) = fs::read_to_string(s.path(m)?.with_extension("md")) else { continue };
+        insert(&tx, id, &s.day, &md, &slide(s, m)).map_err(|_| ERR)?;
+    }
+    tx.commit().map_err(|_| ERR.into())
 }
 /// FR-69: 질문의 말마다 찾아 많이 걸린 메모부터. 같은 메모가 여러 날에 있으면 가장 최근 날.
 pub fn candidates(s: &Store, terms: &[String], limit: usize) -> Result<Vec<(String, String)>> {
@@ -224,6 +374,54 @@ mod tests {
         assert_eq!(hit["text"], "사내 포털");
         assert_eq!(hit["at"], json!([0, 0]));
         assert!(ids("**").is_empty());
+    }
+    /// 색인을 만드는 동안에도 저장이 기다리지 않고, 그 사이 바뀐 것이 색인에 맞게 들어간다.
+    #[test]
+    fn FR13_saving_goes_on_while_the_index_is_built() {
+        let dir = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let at = json!({"x":0,"y":0});
+        for n in 0..400 {
+            s.create(at.clone(), "text", json!(format!("메모번호{n} 예전글"))).unwrap();
+        }
+        let ids: Vec<String> = s.items().iter().map(|m| m["id"].as_str().unwrap().into()).collect();
+        // 넘어온 메모 하나는 지난 날에도 있다.
+        let past = json!({"day":"2026-01-02","memos":[s.items()[0].clone()]});
+        crate::host::store::write(&s.dir("2026-01-02").join("board.json"), &past).unwrap();
+        invalidate(&s);
+        let db = Mutex::new(s);
+        std::thread::scope(|t| {
+            let job = t.spawn(|| found(&db, |s| search(s, "예전글")).unwrap().len());
+            while db.lock().unwrap().indexing.borrow().is_none() {
+                std::thread::yield_now()
+            }
+            let mut worst = std::time::Duration::ZERO;
+            let mut during = 0;
+            for id in ids.iter().take(6) {
+                let from = std::time::Instant::now();
+                let mut s = db.lock().unwrap();
+                worst = worst.max(from.elapsed());
+                during += s.indexing.borrow().is_some() as usize;
+                let old = s.memo(s.item(id).unwrap()).unwrap()["md"].as_str().unwrap().to_owned();
+                s.save(id, json!([]), "고친글입니다", &old).unwrap();
+            }
+            {
+                let mut s = db.lock().unwrap();
+                s.trash(&ids[9], false).unwrap();
+                s.create(at.clone(), "text", json!("새로쓴글")).unwrap();
+            }
+            println!("worst wait {worst:?}, {during} saved while building");
+            assert!(worst.as_millis() < 100, "{worst:?}");
+            assert!(during > 0);
+            job.join().unwrap();
+        });
+        let count = |q: &str| found(&db, |s| search(s, q)).unwrap().len();
+        assert_eq!(count("고친글입니다"), 7);
+        assert_eq!(count("예전글"), 400 - 6 - 1);
+        assert_eq!(count("메모번호9 "), 0);
+        assert_eq!(count("새로쓴글"), 1);
+        assert!(!dir.join(".deskboard/search-2.building").exists());
+        let _ = fs::remove_dir_all(dir);
     }
     #[test]
     fn FR13_one_unreadable_memo_does_not_hide_the_rest() {

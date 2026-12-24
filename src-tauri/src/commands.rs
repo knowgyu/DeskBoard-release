@@ -38,6 +38,14 @@ pub fn save_memo(
     Ok(m)
 }
 #[tauri::command]
+pub fn hold_unsaved(db: Db, id: String, value: V) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.hold(&id, value)
+}
+#[tauri::command]
+pub fn unsaved(db: Db) -> Result<V> {
+    Ok(db.lock().map_err(|_| ERR)?.unsaved())
+}
+#[tauri::command]
 pub fn release_sensitive(db: Db, window: Win, id: String) -> Result<V> {
     let m = db.lock().map_err(|_| ERR)?.release_sensitive(&id)?;
     let _ = window.emit("memo_changed", &m);
@@ -274,9 +282,14 @@ pub async fn calendar(db: Db<'_>) -> Result<V> {
     Ok(db.lock().map_err(|_| ERR)?.calendar())
 }
 #[tauri::command]
-pub async fn search_all(db: Db<'_>, query: String) -> Result<Vec<V>> {
-    let s = db.lock().map_err(|_| ERR)?;
-    crate::host::index::search(&s, &query)
+pub async fn search_all(app: tauri::AppHandle, query: String) -> Result<Vec<V>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let db = app.state::<Mutex<Store>>();
+        crate::host::index::found(&db, |s| crate::host::index::search(s, &query))
+    })
+    .await
+    .map_err(|_| ERR.to_string())?
 }
 #[tauri::command]
 pub async fn archive_action(
@@ -288,6 +301,13 @@ pub async fn archive_action(
 ) -> Result<()> {
     use tauri::Manager;
     let notes = {
+        // 색인을 만들거나 백업하느라 파일을 읽는 동안에는 폴더를 통째로 바꿀 수 없다.
+        let _still = (op == "restore").then(crate::host::index::still);
+        if op == "restore" {
+            // 판을 잡기 전에 마쳐, 기다리는 동안에도 저장이 된다.
+            let root = db.lock().map_err(|_| ERR)?.root.clone();
+            crate::host::backup::finish(&root)?;
+        }
         let mut s = db.lock().map_err(|_| ERR)?;
         match op.as_str() {
             "undo" => return s.undo_roll(),

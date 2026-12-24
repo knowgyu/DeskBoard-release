@@ -66,7 +66,13 @@ pub fn tray_action(app: AppHandle, op: String) -> Result<()> {
             super::windows::show(&app);
             let _ = app.emit("settings", ());
         }
-        "quit" => app.exit(0),
+        // 화면이 쓰던 글을 저장하는 동안 이 스레드(창을 돌리는 스레드)를 막지 않는다.
+        "quit" => {
+            std::thread::spawn(move || {
+                super::leave::settle(&app);
+                app.exit(0)
+            });
+        }
         "pin" => {
             let pin = crate::commands::control(board.clone(), "pin".into()).map_err(|_| ERR)?;
             let _ = app.emit("pin_changed", pin);

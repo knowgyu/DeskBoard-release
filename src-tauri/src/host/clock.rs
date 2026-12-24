@@ -76,7 +76,9 @@ pub fn start(app: AppHandle) {
             let wait = std::time::Duration::from_millis(
                 (alarm.min(tidy.unwrap_or(boundary)) * 1000 - Local::now().timestamp_millis()).max(1) as u64,
             );
+            let root = s.root.clone();
             drop(s);
+            super::backup::later(&app, root);
             match changed {
                 Ok(true) => {
                     let _ = app.emit("day_changed", ());
@@ -117,6 +119,7 @@ fn FR20_timer_restart_resume_unlock() {
         assert!(!check_at(&mut s, now.parse().unwrap()).unwrap());
         assert_eq!(s.day, &now[..10]);
         assert_eq!(s.dates().len(), 2);
+        super::backup::finish(&s.root).unwrap();
         assert!(s.root.join("백업/2026-12-14.zip").exists());
         std::fs::remove_dir_all(root).unwrap()
     }

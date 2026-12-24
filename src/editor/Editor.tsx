@@ -14,6 +14,7 @@ import { filterSuggestionItems } from "@blocknote/core";
 import "@blocknote/mantine/style.css";
 import type { Block, Memo } from "../model";
 import { api } from "../ipc";
+import { keeper } from "../memo/keep";
 import { lines } from "./Entry";
 import { copyImage } from "../memo/clip";
 import { pasteBeside } from "../signals";
@@ -81,7 +82,7 @@ export default function Editor({
     const before = latest.current;
     latest.current = { ...before, blocks, md };
     changed(latest.current);
-    void api.save(before, blocks, md);
+    void keeper.save(before, blocks, md, true);
   }
   useEffect(() => {
     if (draft) {

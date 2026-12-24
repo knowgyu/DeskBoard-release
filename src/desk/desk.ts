@@ -3,6 +3,8 @@ import { api, type Calendar, type Prefs } from "../ipc";
 import { centered } from "../board/view";
 import type { Day, Layout, Memo, Point } from "../model";
 import { load } from "./load";
+import { duration, sweep } from "./motion";
+import { keeper } from "../memo/keep";
 import { createHistory } from "./undo";
 
 export type Patch = { id: string } & Partial<Layout>;
@@ -21,7 +23,8 @@ export function useDesk() {
   useEffect(() => raise((r) => (r && selected.includes(r.id) ? r : undefined)), [selected]);
   const [editing, edit] = useState<{ id: string; start: number }>();
   const [said, setSaid] = useState("");
-  const [flash, roll] = useState(false);
+  /** 하루를 넘기는 동안 새 날짜(넘기기 연출). */
+  const [rolling, roll] = useState<string>();
   // 하루 넘기기 되살리기 버튼은 오늘 판을 한 번 고치면 숨긴다(#10).
   const [touched, touch] = useState(false);
   const past = !!day && day.day !== day.today;
@@ -81,9 +84,9 @@ export function useDesk() {
   }
   /** 메모 글을 통째로 바꾸고 되돌리기에 적는다. */
   async function rewrite(m: Memo, blocks: Memo["blocks"], md: string) {
-    const write = async (b: Memo["blocks"], text: string) => changed(await api.save(find(m.id)!, b, text));
+    const write = async (b: Memo["blocks"], text: string) => changed(await keeper.save(find(m.id)!, b, text));
     const before = { blocks: m.blocks, md: m.md };
-    changed(await api.save(m, blocks, md));
+    changed(await keeper.save(m, blocks, md));
     history.record(
       () => write(blocks, md),
       () => write(before.blocks, before.md),
@@ -154,6 +157,20 @@ export function useDesk() {
     }
     set(d);
   }
+  /** 켜 둔 채 날이 바뀌었다. 오늘 판을 보고 있었으면 보관되는 메모를 달력 쪽으로 보낸 뒤 새 판을 그린다. */
+  async function rollover() {
+    const seen = latest.current;
+    edit(undefined);
+    try {
+      if (seen && seen.day === seen.today && duration("--dur-rollover")) {
+        const next = await api.day();
+        await sweep(new Set(next.memos.map((m) => m.id)), () => roll(next.day));
+      }
+    } finally {
+      await go();
+      roll(undefined);
+    }
+  }
   const refresh = async () => set(await load());
   const calendar = async () => setCal(await api.calendar());
   async function reload() {
@@ -166,19 +183,34 @@ export function useDesk() {
   }, [day?.today]);
   useEffect(() => {
     api.prefs().then(setPrefs);
-    void refresh();
+    // 제자리에 저장할 수 없게 된 글은 원래 메모 옆에 새 메모로 남긴다.
+    keeper.onHomeless(async ({ memo, blocks, md }, into) => {
+      const was = find(memo.id);
+      const at = was ? { x: was.x + was.w + 24, y: was.y } : middle();
+      let m = into ?? (await api.create(clear(at), "text", md));
+      const saved = api.save(m, blocks, md);
+      m = into ? await saved : await saved.catch(() => m);
+      return m;
+    }, () => {
+      if (!latest.current || latest.current.day === latest.current.today) void refresh();
+    });
+    // 지난번에 저장하지 못하고 꺼진 글이 있으면 먼저 저장하고 그린다.
+    void api.unsaved().then(keeper.restore).catch(() => {}).then(refresh);
     const events = [
-      api.on<Memo>("memo_changed", (m) =>
-        set((d) => (d && d.day === d.today ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) } : d)),
-      ),
+      api.on<Memo>("memo_changed", (m) => {
+        set((d) => (d && d.day === d.today ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) } : d));
+        // 꺼낸 창이 새로 만든 메모는 판이 모른다. 판이 방금 만든 것은 곧 더해지므로 잠깐 기다렸다 본다.
+        setTimeout(() => {
+          const d = latest.current;
+          if (d && d.day === d.today && !find(m.id)) void refresh();
+        }, 500);
+      }),
       api.on<Prefs>("preferences", setPrefs),
       api.on<{ id: string; memo: string | null }>("alarm", (e) => focus(e.memo ?? e.id, true)),
       api.on("day_changed", () => {
-        roll(true);
         // 판이 통째로 바뀌면 전에 하던 일은 되돌릴 수 없다.
         history.forget();
-        void go();
-        setTimeout(() => roll(false), 800);
+        void rollover();
       }),
       api.on<string>("store_error", (msg) => Promise.reject(msg)),
     ];
@@ -201,7 +233,7 @@ export function useDesk() {
   }, [editing?.id]);
 
   return {
-    prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, flash, touched, markTouched,
+    prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, rolling, touched, markTouched,
     selected, select, raised, raise, editing, edit, said, say,
     writable, guard, find, add, drop, show, patch, changed, rewrite,
     v, z, point, view, zoom, clear, middle, reveal, focus, glow,

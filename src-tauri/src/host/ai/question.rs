@@ -21,6 +21,7 @@ pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
         if !sensitive::fingerprints_with(&q, b"question", &crate::host::settings::words(&root(&app)?)).is_empty() {
             return Ok(json!({"answer":null,"reason":"질문에 민감한 정보가 있어 보내지 않았어요"}));
         }
+        crate::host::index::ready(db(&app))?;
         let (root, cfg, sent) = {
             let mut s = db(&app).lock().map_err(|_| ERR)?;
             let cfg = config(&s.root);
@@ -39,6 +40,7 @@ pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
                 doc["day"] = json!(day);
                 memos.push(doc);
             }
+            crate::host::index::settle(&s);
             (s.root.clone(), cfg, suggest::ask_sent(&memos))
         };
         if sent.is_empty() {

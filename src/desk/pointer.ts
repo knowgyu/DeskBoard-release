@@ -5,6 +5,7 @@ import { api } from "../ipc";
 import type { Memo } from "../model";
 import { LOCKED, type Desk, type Patch } from "./desk";
 import type { Memos } from "./memos";
+import { settleIn } from "./motion";
 import { dropTime } from "./slots";
 
 type Down = React.PointerEvent<HTMLElement>;
@@ -12,7 +13,12 @@ const toggled = (ids: string[], id: string) => (ids.includes(id) ? ids.filter((i
 
 /** 판 위에서 누르고 끄는 일: 고르기, 상자 선택, 판 이동, 메모·묶음 옮기기, 크기 바꾸기, 창 밖으로 꺼내기. */
 export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
-  const [lines, guide] = useState<Guide[]>([]);
+  const [lines, setLines] = useState<Guide[]>([]);
+  /** 안내선이 그대로면 판을 다시 그리지 않는다. */
+  const guide = (next: Guide[]) =>
+    setLines((was) =>
+      was.length === next.length && was.every((l, i) => l.axis === next[i].axis && l.at === next[i].at && l.gap === next[i].gap) ? was : next,
+    );
   const [box, setBox] = useState<Rect | null>(null);
   const space = useSpace();
 
@@ -109,6 +115,9 @@ export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
     let out = false;
     let moved = false;
     let changes: Patch[] = [];
+    /** 지금 붙어 있는 선과, 바로 전에 그린 자리. */
+    let held = { x: "", y: "" };
+    let last = { x: m.x, y: m.y };
     const tear = (op: string, p: PointerEvent) => api.drag(m.id, op, p.clientX, p.clientY, offset.x, offset.y);
 
     /** 끄는 메모를 다른 메모의 가장자리·크기에 붙이고, 붙은 만큼을 고른 메모 모두에 쓴다. */
@@ -133,6 +142,17 @@ export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
       guide(lock ? r.guides.filter((g) => g.axis === lock) : r.guides);
       const by = "translate(" + (r.x - m.x) + "px," + (r.y - m.y) + "px)";
       if (frame) frame.style.transform = by;
+      const line = (axis: "x" | "y") => {
+        const g = lock && lock !== axis ? undefined : r.guides.find((g) => g.axis === axis);
+        return g ? String(g.at) : "";
+      };
+      const now = { x: line("x"), y: line("y") };
+      // 새 선에 막 붙은 방향만 튕긴다. 빠르게 끌어도 튕기는 거리는 자석이 당기는 거리(8px)까지다.
+      const pulled = (axis: "x" | "y") =>
+        now[axis] && now[axis] !== held[axis] ? Math.max(-8 / z, Math.min(8 / z, last[axis] - r[axis])) : 0;
+      settleIn(frame ? [frame, ...active.map((a) => a.node)] : active.map((a) => a.node), { x: pulled("x"), y: pulled("y") });
+      held = now;
+      last = { x: r.x, y: r.y };
       changes = active.map(({ a, node }) => {
         node?.classList.add("moving");
         if (node) node.style.transform = by;

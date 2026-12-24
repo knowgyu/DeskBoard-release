@@ -231,6 +231,3 @@
   content: "· ";
   color: var(--ink-faint);
 }
-.roll article {
-  animation: appear var(--dur-base) var(--ease-out);
-}

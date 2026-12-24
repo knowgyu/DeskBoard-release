@@ -1,7 +1,9 @@
 pub mod archive;
+pub mod backup;
 pub mod clock;
 pub mod dock;
 pub mod index;
+pub mod leave;
 pub mod probe;
 pub mod store;
 pub mod titlebar;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Home, Keyboard, Minus, Plus, Sparkles } from "lucide-react";
 import { fit } from "../board/view";
 import { paste, takeBeside } from "../desk/clipboard";
@@ -12,9 +12,12 @@ import { todoActions } from "../desk/todos";
 import { useVisible } from "../desk/visible";
 import { wheel } from "../desk/wheel";
 import { api } from "../ipc";
-import { Card } from "../memo/Card";
+import { keeper } from "../memo/keep";
+import { flushAll } from "./flush";
+import { dayText } from "../dates";
 import { onPasteBeside } from "../signals";
 import { Archive } from "./Archive";
+import { Cards } from "./Cards";
 import { Band, SplitPanel, useAi } from "./Assist";
 import { Docks, useDocks } from "./Docks";
 import { AnswerCard, FindBox, useFind } from "./Find";
@@ -49,6 +52,17 @@ export function Board() {
   const dock = useDocks({ v, today: !!day && !past, say, raised: desk.raised });
   const [keys, showKeys] = useState(false);
 
+  // 앱을 끄거나 업데이트하기 전: 쓰던 글과 설정을 저장하고 알린다.
+  const leave = useRef(async () => {});
+  leave.current = async () => {
+    edit(undefined);
+    await new Promise((r) => setTimeout(r, 50));
+    await Promise.all([flushAll(), keeper.settle()]);
+  };
+  useEffect(() => {
+    const off = api.on("leaving", () => void leave.current().finally(api.left));
+    return () => void off.then((f) => f());
+  }, []);
   async function archive(op: string, date = "", id?: string) {
     await api.archive(op, date, id);
     // 판이 통째로 바뀌면 전에 하던 일은 되돌릴 수 없다.
@@ -169,7 +183,6 @@ export function Board() {
         restore={(d) => archive("restore", d)}
       />
       <main
-        className={desk.flash ? "roll" : ""}
         style={{ backgroundPosition: v.x + "px " + v.y + "px", backgroundSize: 28 * z + "px " + 28 * z + "px" }}
         onPointerMove={(e) => (desk.mouse.current = { x: e.clientX, y: e.clientY })}
         onPointerDown={pointer.down}
@@ -195,38 +208,42 @@ export function Board() {
             ungroup={groups.ungroup}
           />
           <Docks {...dock} zoom={z} />
-          {visible.map((m) => {
-            const chosen = selected.includes(m.id);
-            return (
-              <Card
-                key={m.id}
-                m={m}
-                past={past ? day.day : undefined}
-                bring={() => archive("bring", day.day, m.id)}
-                selected={chosen || find.hits.some((h) => h.id === m.id && h.day === day.day)}
-                raised={desk.raised?.id === m.id}
-                arrange={memos.arrange}
-                selectionCount={chosen ? selectionCount : 0}
-                blocked={() => say(LOCKED)}
-                patch={(c) => {
-                  if (c.editLock) {
-                    edit(undefined);
-                    offers.close();
-                  }
-                  desk.patch([{ id: m.id, ...c }]).catch((err) => say(String(err)));
-                }}
-                back={() => memos.order([m.id], true)}
-                remove={() => memos.remove([m.id])}
-                start={editing?.id === m.id ? editing.start : undefined}
-                edit={() => edit({ id: m.id, start: performance.now() })}
-                changed={desk.changed}
-                checked={(block) => memos.checked(m.id, block)}
-                join={!past && selected.length > 1 && chosen ? () => groups.group(selected) : undefined}
-                leave={!past && m.group ? () => groups.leave(m.id) : undefined}
-                split={ai.ready && m.pasted && m.md.length > 500 ? () => splitFor(m.id) : undefined}
-              />
-            );
-          })}
+          <Cards
+            memos={visible}
+            look={(m) => {
+              const chosen = selected.includes(m.id);
+              return {
+                past: past ? day.day : undefined,
+                selected: chosen || find.hits.some((h) => h.id === m.id && h.day === day.day),
+                raised: desk.raised?.id === m.id,
+                selectionCount: chosen ? selectionCount : 0,
+                start: editing?.id === m.id ? editing.start : undefined,
+                joins: !past && selected.length > 1 && chosen,
+                leaves: !past && !!m.group,
+                splits: ai.ready && !!m.pasted && m.md.length > 500,
+              };
+            }}
+            actions={{
+              bring: (id) => archive("bring", day.day, id),
+              arrange: memos.arrange,
+              blocked: () => say(LOCKED),
+              patch: (id, c) => {
+                if (c.editLock) {
+                  edit(undefined);
+                  offers.close();
+                }
+                desk.patch([{ id, ...c }]).catch((err) => say(String(err)));
+              },
+              back: (id) => memos.order([id], true),
+              remove: (id) => memos.remove([id]),
+              edit: (id) => edit({ id, start: performance.now() }),
+              changed: desk.changed,
+              checked: memos.checked,
+              group: () => groups.group(selected),
+              leave: groups.leave,
+              split: splitFor,
+            }}
+          />
         </div>
         {pointer.box && (
           <div className="marquee" style={{ left: pointer.box.x, top: pointer.box.y, width: pointer.box.w, height: pointer.box.h }} />
@@ -245,6 +262,12 @@ export function Board() {
         ))}
       </main>
       {keys && <Shortcuts drag={prefs?.drag ?? "pan"} close={() => showKeys(false)} />}
+      {desk.rolling && (
+        <div className="rolling ui-label" role="status">
+          <i />
+          {dayText(desk.rolling)}로 넘어가는 중
+        </div>
+      )}
       {desk.said && <div className="said ui-label" role="status">{desk.said}</div>}
       <nav className="panel ui-label">
         <button aria-label="홈으로" onClick={() => desk.view(fit([...day.memos, ...dock.docks.map((d) => ({ ...d.box, torn: null }))]))}>

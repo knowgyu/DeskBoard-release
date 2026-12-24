@@ -3,7 +3,7 @@ import { Settings, X } from "lucide-react";
 import { api, type Prefs } from "../ipc";
 import { AiPrefs } from "./Assist";
 import { flushAll } from "./flush";
-import { duration } from "./motion";
+import { duration } from "../desk/motion";
 import { Preferences, type useUpdates } from "./Preferences";
 
 type Updates = ReturnType<typeof useUpdates>;

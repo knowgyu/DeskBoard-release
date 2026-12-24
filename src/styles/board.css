@@ -75,12 +75,42 @@ body.panning main:active {
   cursor: grabbing;
 }
 
-/* 복사했어요 같은 한 줄 안내 */
+/* 하루 넘기기: 보관되는 메모가 달력으로 가는 동안(dur-rollover)만 떠 있다. */
+.rolling {
+  position: fixed;
+  top: 45%;
+  left: 50%;
+  translate: -50%;
+  z-index: 100001;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  animation: appear var(--dur-base) var(--ease-out);
+}
+.rolling i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: turn var(--dur-rollover) linear infinite;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+/* 복사했어요 같은 한 줄 안내. 나타나는 움직임이 transform을 쓰므로 가운데 맞춤은 translate로 한다. */
 .said {
   position: fixed;
   left: 50%;
   bottom: 84px;
-  transform: translateX(-50%);
+  translate: -50%;
   z-index: 100001;
   padding: 6px 14px;
   border-radius: var(--radius-pill);

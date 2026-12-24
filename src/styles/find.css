@@ -34,7 +34,7 @@ header .search .preparing button {
   z-index: 40;
   top: 56px;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50%;
   width: min(460px, calc(100vw - 32px));
   display: flex;
   gap: var(--space-3);

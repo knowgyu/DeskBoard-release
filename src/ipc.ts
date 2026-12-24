@@ -108,7 +108,13 @@ export type Part = {
   start?: string;
   end?: string;
 };
+/** 저장이 막혀 옆 파일에 적어 둔 글. disk는 디스크에 있다고 확인한 글, maybe는 들어갔을 수도 있는 글. */
+export type Unsaved = { disk: string; maybe: string[]; blocks: Block[]; md: string };
 export const api = {
+  hold: (id: string, value: Unsaved | null) => invoke<void>("hold_unsaved", { id, value }),
+  unsaved: () => invoke<Record<string, Unsaved>>("unsaved"),
+  /** 앱을 끄기 전에 할 일을 마쳤다. */
+  left: () => invoke<void>("left"),
   ai: (value?: AiConfig, key?: string) =>
     invoke<AiConfig>("ai_settings", { value, key }),
   aiModels: (kind: AiKind, url: string, useKey: boolean) =>

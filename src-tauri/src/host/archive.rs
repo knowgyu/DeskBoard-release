@@ -1,39 +1,12 @@
-use super::store::{read, write, Result, Store, ERR};
+use super::{backup, store::{read, write, Result, Store, ERR}};
 use crate::core::{
     day::{blank, keep, last},
     layout::valid_day,
 };
 use serde_json::{json, Value as V};
 use std::{fs, io, path::Path};
-use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+use zip::ZipArchive;
 
-fn pack(root: &Path, dir: &Path, z: &mut ZipWriter<fs::File>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let e = entry?;
-        if root == dir && matches!(e.file_name().to_str(), Some(".deskboard" | "백업")) {
-            continue;
-        }
-        if e.file_type()?.is_dir() {
-            // 이미지는 한 번 쓰면 바뀌지 않고 지워지지도 않는 파일이라 매일 백업에 넣지 않는다.
-            // 복원할 때 지금 폴더의 이미지를 그대로 옮겨 온다(restore_zip).
-            if e.file_name() == "images" && dir.parent() == Some(&root.join("days")) {
-                continue;
-            }
-            pack(root, &e.path(), z)?
-        } else if e.file_type()?.is_file() {
-            let path = e.path();
-            z.start_file(
-                path.strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-                SimpleFileOptions::default(),
-            )?;
-            io::copy(&mut fs::File::open(path)?, z)?;
-        }
-    }
-    Ok(())
-}
 fn unpack(path: &Path, stage: &Path) -> io::Result<()> {
     let mut z = ZipArchive::new(fs::File::open(path)?)?;
     for i in 0..z.len() {
@@ -118,26 +91,12 @@ impl Store {
             .collect();
         json!({"days":entries,"backups":self.backups(),"undo":self.undo_info().is_ok()})
     }
-    fn backup(&self, name: &str) -> Result<()> {
-        let dir = self.root.join("백업");
-        fs::create_dir_all(&dir).map_err(|_| ERR)?;
-        let tmp = self.root.join(".deskboard/backup.tmp");
-        let mut z = ZipWriter::new(fs::File::create(&tmp).map_err(|_| ERR)?);
-        pack(&self.root, &self.root, &mut z).map_err(|_| ERR)?;
-        z.finish()
-            .and_then(|f| Ok(f.sync_all()?))
-            .map_err(|_| ERR)?;
-        fs::rename(tmp, dir.join(format!("{name}.zip"))).map_err(|_| ERR)?;
-        for day in self.backups().iter().filter(|d| valid_day(d)).skip(14) {
-            fs::remove_file(dir.join(format!("{day}.zip"))).map_err(|_| ERR)?
-        }
-        Ok(())
-    }
     pub fn roll(&mut self, next: &str, start: i64) -> Result<()> {
         if !valid_day(next) || next <= self.day.as_str() {
             return Err(ERR.into());
         }
-        self.backup(&self.day)?;
+        // 압축은 창이 뜬 뒤에 한다. 여기서는 지금 모습을 백업하기로 적기만 한다.
+        backup::plan(&self.root, &self.day)?;
         let docs = self
             .items()
             .iter()
@@ -228,6 +187,7 @@ impl Store {
         Ok(())
     }
     pub fn restore_zip(&mut self, name: &str) -> Result<()> {
+        backup::finish(&self.root)?;
         if !self.backups().iter().any(|d| d == name) {
             return Err(ERR.into());
         }
@@ -244,7 +204,7 @@ impl Store {
         if b["day"] != day || !b["memos"].is_array() {
             return Err(ERR.into());
         }
-        self.backup(&format!("{}-복원전", self.day))?;
+        backup::now(&self.root, &format!("{}-복원전", self.day))?;
         let mut moves = vec![];
         let result = (|| -> Result<()> {
             for part in ["days", "trash", "settings.json"] {

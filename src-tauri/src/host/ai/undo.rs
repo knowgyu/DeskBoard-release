@@ -50,7 +50,7 @@ pub(super) fn undo(s: &mut Store, mut snap: Snapshot) -> Result<()> {
     }
     for id in &snap.created {
         let _ = s.trash(id, false);
-        let _ = std::fs::remove_file(s.root.join("trash").join(format!("{id}.json")));
+        let _ = crate::host::backup::remove(&s.root.join("trash").join(format!("{id}.json")));
     }
     if snap.created.is_empty() {
         for old in snap.board["memos"].as_array_mut().ok_or(ERR)? {
@@ -68,7 +68,7 @@ pub(super) fn undo(s: &mut Store, mut snap: Snapshot) -> Result<()> {
         s.commit()?;
     }
     for id in &snap.trashed {
-        let _ = std::fs::remove_file(s.root.join("trash").join(format!("{id}.json")));
+        let _ = crate::host::backup::remove(&s.root.join("trash").join(format!("{id}.json")));
     }
     for (id, blocks, md) in snap.docs {
         let now = s.memo(s.item(&id)?)?;

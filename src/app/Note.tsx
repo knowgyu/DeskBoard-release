@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
 import { Pin, Minus, X, Lock, LockOpen } from "lucide-react";
 import { api } from "../ipc";
+import { keeper } from "../memo/keep";
 import { Blocks, Link, textOf, toggle, markdown } from "../memo/render";
 import { Entry } from "../editor/Entry";
 import { useImages } from "../memo/images";
@@ -29,6 +30,12 @@ function Note() {
   }, [editing]);
   useEffect(() => {
     api.note().then(set);
+    // 제자리에 저장할 수 없게 된 글은 판에 새 메모로 남긴다. 판은 memo_changed를 듣고 그린다.
+    keeper.onHomeless(async ({ memo: m, blocks, md }, into) => {
+      const to = into ?? (await api.create({ x: m.x + m.w + 24, y: m.y }, "text", md));
+      const saved = api.save(to, blocks, md);
+      return into ? saved : saved.catch(() => to);
+    }, () => void api.note().then(set));
     const a = api.on<{ memo: string }>("alarm", (e) => {
       if ("#" + e.memo === location.hash) {
         const n = document.querySelector("section");
@@ -39,7 +46,13 @@ function Note() {
     const p = api.on<Memo>("memo_changed", (v) => {
       if ("#" + v.id === location.hash) set(v);
     });
+    const l = api.on("leaving", async () => {
+      edit(undefined);
+      await new Promise((r) => setTimeout(r, 50));
+      await keeper.settle().finally(api.left);
+    });
     return () => {
+      l.then((off) => off());
       p.then((off) => off());
       a.then((f) => f());
     };
@@ -139,7 +152,7 @@ function Note() {
             check={(id) => {
               if (m.editLock) return;
               const b = toggle(m.blocks, id);
-              api.save(m, b, markdown(b, m.md)).then(set);
+              keeper.save(m, b, markdown(b, m.md)).then(set);
             }}
           />
           )}

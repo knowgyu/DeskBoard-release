@@ -135,8 +135,11 @@ pub fn init(
         String::new()
     };
     let place_first = probe && std::env::var_os("DESK_TEST_MONITOR").is_some();
+    // 사람이 PC를 쓰는 동안 시험할 때: 쓰던 창의 포커스를 가져오지 않는다.
+    let quiet = probe && std::env::var_os("DESK_TEST_QUIET").is_some();
     let board = WebviewWindowBuilder::new(app, "board", WebviewUrl::App("index.html".into()))
         .visible(!place_first)
+        .focused(!quiet)
         .initialization_script(if test == "blur-off" {
             "addEventListener('DOMContentLoaded',()=>document.documentElement.dataset.noBlur='1')"
         } else {
@@ -180,7 +183,12 @@ pub fn init(
             board.maximize()?;
         }
     }
-    if place_first { board.show()?; }
+    if place_first && quiet {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe { ShowWindow(board.hwnd()?.0 as _, SW_SHOWNOACTIVATE) };
+    } else if place_first {
+        board.show()?;
+    }
     let b = board.clone();
     board.on_window_event(move |ev| {
         if matches!(

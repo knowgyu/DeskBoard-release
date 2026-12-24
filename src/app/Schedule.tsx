@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { duration } from "./motion";
+import { duration } from "../desk/motion";
 import { dayText, inText, planDays } from "../dates";
 import { Clock, Bell, BellOff, X, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../ipc";

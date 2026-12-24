@@ -160,7 +160,7 @@ fn relocate(s: &mut Store, to: &Path, config: &Path) -> Result<()> {
         }
         if p.is_dir() {
             if name == ".deskboard" {
-                for f in ["state.json", "window.json"] {
+                for f in ["state.json", "window.json", "unsaved.json"] {
                     if p.join(f).is_file() {
                         write(&to.join(name).join(f), &read(p.join(f))?)?
                     }
@@ -192,6 +192,7 @@ fn relocate(s: &mut Store, to: &Path, config: &Path) -> Result<()> {
         ".deskboard/search-2.sqlite",
         ".deskboard/state.json",
         ".deskboard/window.json",
+        ".deskboard/unsaved.json",
     ] {
         if from.join(file).is_file() {
             fs::remove_file(from.join(file)).map_err(|_| ERR)?
@@ -205,6 +206,12 @@ pub async fn change_folder(app: AppHandle, db: crate::commands::Db<'_>) -> Resul
         return Err("시험 폴더에서는 변경할 수 없어요".into());
     }
     let folder = rfd::AsyncFileDialog::new().pick_folder().await;
+    // 색인과 백업이 파일을 읽는 동안에는 폴더를 옮길 수 없다.
+    let _still = super::index::still();
+    if folder.is_some() {
+        let root = db.lock().map_err(|_| ERR)?.root.clone();
+        super::backup::finish(&root)?;
+    }
     let mut s = db.lock().map_err(|_| ERR)?;
     if let Some(f) = folder {
         relocate(&mut s, f.path(), &pointer(&app)?)?;

@@ -9,7 +9,7 @@
 빈 곳을 더블클릭하면 메모가 생기고, 새벽 4시가 지나면 어제 판이 날짜별로 정리됩니다.<br>
 남겨야 할 것(고정 메모, 체크 안 된 할 일, 퇴근 직전에 쓴 메모)만 오늘 판에 그대로 남습니다.
 
-**[⬇ Windows x64 설치 파일 (1.7.10)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
+**[⬇ Windows x64 설치 파일 (1.7.11)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 

@@ -1,6 +1,7 @@
 import { align, type Mode } from "../board/align";
 import { sheetWidth } from "../board/paste";
 import { api } from "../ipc";
+import { keeper } from "../memo/keep";
 import { LONG, SHORT } from "../memo/Card";
 import { convert } from "../memo/convert";
 import { markdown, toggle } from "../memo/render";
@@ -27,7 +28,10 @@ export function memoActions(desk: Desk) {
     drop(here);
   }
   async function revive(ids: string[]) {
-    for (const id of ids) await api.restore(id);
+    for (const id of ids) {
+      await api.restore(id);
+      await keeper.revived(id);
+    }
     await desk.refresh();
   }
   /** 새로 놓은 메모들(새 메모, 붙여넣기, 파일)을 되돌리기 한 번으로 뺄 수 있게 한다. */
@@ -48,7 +52,7 @@ export function memoActions(desk: Desk) {
     let m = await api.create(at, kind, payload);
     if (todo) {
       const blocks = [{ type: "checkListItem", props: { checked: false }, content: [], children: [] }] as Block[];
-      m = await api.save(m, blocks, "- [ ] ");
+      m = await keeper.save(m, blocks, "- [ ] ");
     }
     add(m);
     if (record) placed([m.id]);
@@ -86,7 +90,7 @@ export function memoActions(desk: Desk) {
   async function sheet(at: Point, rows: string[][]) {
     const { blocks, md } = (await convert()).table(rows);
     const made = await api.create(at, "text", "");
-    const m = await api.save(made, blocks, md);
+    const m = await keeper.save(made, blocks, md);
     const w = sheetWidth(rows);
     await api.layout([{ id: m.id, w }]);
     desk.markTouched();
@@ -113,7 +117,7 @@ export function memoActions(desk: Desk) {
       if (m.kind === "image" || !m.blocks) continue;
       const payload = m.kind === "file" ? m.file?.path : m.kind === "link" ? m.url : "";
       let c = await api.create({ x: m.x + 24, y: m.y + 24 }, m.kind, payload, m.id);
-      if (m.kind === "text") c = await api.save(c, m.blocks, m.md);
+      if (m.kind === "text") c = await keeper.save(c, m.blocks, m.md);
       const look = { id: c.id, color: m.color, w: m.w, h: m.h };
       await api.layout([look]);
       made.push({ ...c, ...look });
@@ -195,7 +199,7 @@ export function memoActions(desk: Desk) {
       if (!m?.blocks) return;
       guard([memo]);
       const b = toggle(m.blocks, block);
-      changed(await api.save(m, b, markdown(b, m.md)));
+      changed(await keeper.save(m, b, markdown(b, m.md)));
     };
     history.record(flip, flip);
   }

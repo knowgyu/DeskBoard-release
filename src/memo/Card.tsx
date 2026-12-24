@@ -6,6 +6,7 @@ import { colors, type Layout } from "../model";
 import { FileText, FileSpreadsheet } from "lucide-react";
 import type { Memo } from "../model";
 import { api } from "../ipc";
+import { keeper } from "./keep";
 import { copyImage, imageOf } from "./clip";
 import { Blocks, Link, markdown, toggle } from "./render";
 import { modes, type Mode } from "../board/align";
@@ -174,7 +175,7 @@ export function Card({
     if (past) return;
     if (m.editLock) return blocked();
     const b = toggle(m.blocks, id);
-    changed(await api.save(m, b, markdown(b, m.md)));
+    changed(await keeper.save(m, b, markdown(b, m.md)));
     checked?.(id);
   }
   return (
