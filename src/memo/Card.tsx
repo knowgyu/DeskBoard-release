@@ -6,9 +6,10 @@ import { colors, type Layout } from "../model";
 import { FileText, FileSpreadsheet } from "lucide-react";
 import type { Memo } from "../model";
 import { api } from "../ipc";
-import { keeper } from "./keep";
 import { copyImage, imageOf } from "./clip";
-import { Blocks, Link, markdown, toggle } from "./render";
+import { Blocks, Link } from "./render";
+import { check as checkOff } from "./check";
+import { caretAt, type Caret } from "./caret";
 import { modes, type Mode } from "../board/align";
 import { Entry } from "../editor/Entry";
 /** 1234567 → "1.2 MB" */
@@ -100,6 +101,8 @@ export function Card({
   const self = useRef<HTMLElement>(null);
   // 편집을 마쳤는데 글이 정한 높이보다 길어졌으면, 높이를 글에 맞춘다(안에서 스크롤되지 않게).
   const wasEditing = useRef(false);
+  /** 두 번 눌러 편집을 시작한 자리. Enter·F2로 시작하면 비어 있다. */
+  const pressed = useRef<Caret>();
   // 안에서 스크롤하던 긴 메모는 편집할 때도 그 높이를 지킨다. 편집을 시작하는 순간에만 잰다.
   const long = useRef(false);
   const scrolled = useRef(0);
@@ -140,6 +143,7 @@ export function Card({
     }
     if (!wasEditing.current) return;
     wasEditing.current = false;
+    pressed.current = undefined;
     const frame = requestAnimationFrame(() => {
       const body = self.current?.querySelector<HTMLElement>(".memo-body");
       if (m.editLock || m.h == null || !body || body.scrollHeight <= body.clientHeight + 2) return;
@@ -174,9 +178,7 @@ export function Card({
   async function check(id: string) {
     if (past) return;
     if (m.editLock) return blocked();
-    const b = toggle(m.blocks, id);
-    changed(await keeper.save(m, b, markdown(b, m.md)));
-    checked?.(id);
+    await checkOff(m, id, changed, () => checked?.(id));
   }
   return (
     <article
@@ -213,7 +215,11 @@ export function Card({
         if (m.file) api.open(m.id).catch(() => miss(true));
         else if (m.slide) return;
         else if (m.editLock) blocked();
-        else edit?.();
+        else {
+          const body = self.current?.querySelector(".memo-body");
+          pressed.current = body ? caretAt(body, e.clientX, e.clientY) : undefined;
+          edit?.();
+        }
       }}
     >
       {m.editLock || m.pinned || m.carried || m.locked || (!past && m.alarm && !m.alarm.fired) ? (
@@ -401,7 +407,7 @@ export function Card({
             )}
           </>
         ) : start ? (
-          <Entry memo={m} start={start} changed={changed} />
+          <Entry memo={m} start={start} at={pressed.current} changed={changed} />
         ) : (
           <Blocks blocks={m.blocks} check={check} images={images} />
         )}

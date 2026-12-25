@@ -58,3 +58,17 @@ test("빈_줄은_한_줄_높이로_보인다", () => {
   );
   expect(html.match(/<br\/>/g)?.length).toBe(2);
 });
+test("FR02_체크는_네모_칸만_누르고_글은_label_밖에_있다", () => {
+  const html = renderToStaticMarkup(<Blocks blocks={list} check={() => {}} />);
+  expect(html).toMatch(/<label[^>]*><input[^>]*aria-label="할 일"[^>]*\/><\/label><span>할 일<\/span>/);
+});
+test("FR02_그린_블록마다_자리_표시가_하나씩_있다", () => {
+  const blocks = [
+    ...list,
+    ...["heading", "quote", "codeBlock", "bulletListItem", "numberedListItem", "paragraph"].map((type) => ({ type, content: "글" })),
+    { type: "image", props: { url: "../images/a.png", name: "a.png" } },
+    { type: "table", content: { type: "tableContent", rows: [{ cells: ["가", "나"] }] } },
+  ] as Parameters<typeof Blocks>[0]["blocks"];
+  // 편집기는 하위 블록까지 앞에서부터 센 차례로 같은 블록을 찾는다.
+  expect(renderToStaticMarkup(<Blocks blocks={blocks} />).match(/data-block/g)?.length).toBe(blocks.length + 1);
+});

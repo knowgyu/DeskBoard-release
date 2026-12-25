@@ -16,6 +16,8 @@ import type { Block, Memo } from "../model";
 import { api } from "../ipc";
 import { keeper } from "../memo/keep";
 import { lines } from "./Entry";
+import { place } from "./place";
+import type { Caret } from "../memo/caret";
 import { copyImage } from "../memo/clip";
 import { pasteBeside } from "../signals";
 
@@ -38,9 +40,11 @@ let count = 0;
 export default function Editor({
   memo,
   start,
+  at,
   changed,
   draft,
 }: {
+  at?: Caret;
   draft: string;
   memo: Memo;
   start: number;
@@ -89,7 +93,7 @@ export default function Editor({
       editor.setTextCursorPosition(editor.document[editor.document.length - 1], "end");
       dirty.current = true;
       timer.current = window.setTimeout(flush, 700);
-    }
+    } else place(editor, at);
     const n = ++count;
     function focus() {
       editor.domElement?.focus();

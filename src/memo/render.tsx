@@ -118,9 +118,11 @@ export function Blocks({ blocks, check, images }: Props) {
           p = b.props ?? {};
         if (b.type !== "numberedListItem") number = 0;
         let item: ReactNode;
+        // 누른 자리를 편집기로 옮길 때 센다(caret.ts). 블록마다 하나씩 있어야 한다.
+        const mark = { "data-block": "" };
         if (c && typeof c === "object" && !Array.isArray(c)) {
           item = (
-            <table>
+            <table {...mark}>
               <tbody>
                 {c.rows.map((r, k) => (
                   <tr key={k}>
@@ -138,52 +140,56 @@ export function Blocks({ blocks, check, images }: Props) {
             case "heading":
               item =
                 p.level === 1 ? (
-                  <h1>{v}</h1>
+                  <h1 {...mark}>{v}</h1>
                 ) : p.level === 2 ? (
-                  <h2>{v}</h2>
+                  <h2 {...mark}>{v}</h2>
                 ) : (
-                  <h3>{v}</h3>
+                  <h3 {...mark}>{v}</h3>
                 );
               break;
             case "checkListItem":
               item = (
-                <label className="task">
-                  <input
-                    type="checkbox"
-                    checked={!!p.checked}
-                    disabled={!check}
-                    onChange={() => check?.(b.id!)}
-                  />
+                // 네모 칸만 체크다. 글까지 label이면 그 줄로는 메모를 끌거나 고칠 수 없다.
+                <div className="task" {...mark}>
+                  <label className="box">
+                    <input
+                      type="checkbox"
+                      aria-label={textOf([{ ...b, children: [] }])}
+                      checked={!!p.checked}
+                      disabled={!check}
+                      onChange={() => check?.(b.id!)}
+                    />
+                  </label>
                   <span>{v}</span>
-                </label>
+                </div>
               );
               break;
             case "numberedListItem":
               item = (
-                <div>
+                <div {...mark}>
                   {++number}. {v}
                 </div>
               );
               break;
             case "bulletListItem":
-              item = <div>• {v}</div>;
+              item = <div {...mark}>• {v}</div>;
               break;
             case "quote":
-              item = <blockquote>{v}</blockquote>;
+              item = <blockquote {...mark}>{v}</blockquote>;
               break;
             case "codeBlock":
               item = <Code text={plain(c as string | Inline[])}>{v}</Code>;
               break;
             case "image":
               item = images?.[p.url] ? (
-                <img src={images[p.url]} alt={p.caption ?? ""} />
+                <img {...mark} src={images[p.url]} alt={p.caption ?? ""} />
               ) : (
-                p.caption || p.name
+                <span {...mark}>{p.caption || p.name}</span>
               );
               break;
             default:
               // 빈 줄(빈 문단)도 한 줄 높이를 차지해야 편집할 때와 같은 줄바꿈이 보인다.
-              item = <div>{blank(c) ? <br /> : v}</div>;
+              item = <div {...mark}>{blank(c) ? <br /> : v}</div>;
           }
         }
         return (
@@ -205,7 +211,7 @@ export function Blocks({ blocks, check, images }: Props) {
 function Code({ text, children }: { text: string; children: ReactNode }) {
   const [done, setDone] = useState(false);
   return (
-    <div className="code">
+    <div className="code" data-block="">
       <pre>{children}</pre>
       <button
         className="copy"

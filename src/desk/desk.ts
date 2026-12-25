@@ -197,7 +197,9 @@ export function useDesk() {
     // 지난번에 저장하지 못하고 꺼진 글이 있으면 먼저 저장하고 그린다.
     void api.unsaved().then(keeper.restore).catch(() => {}).then(refresh);
     const events = [
-      api.on<Memo>("memo_changed", (m) => {
+      api.on<Memo>("memo_changed", (saved) => {
+        // 체크를 이어 누르면 앞의 저장이 끝났다는 소식이 뒤늦게 온다. 아직 저장하지 못한 더 새 글을 덮지 않는다.
+        const m = { ...saved, ...keeper.unsaved(saved.id) };
         set((d) => (d && d.day === d.today ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) } : d));
         // 꺼낸 창이 새로 만든 메모는 판이 모른다. 판이 방금 만든 것은 곧 더해지므로 잠깐 기다렸다 본다.
         setTimeout(() => {

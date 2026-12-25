@@ -1,10 +1,12 @@
 import { Idle } from "./Idle";
 import { createRoot } from "react-dom/client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Pin, Minus, X, Lock, LockOpen } from "lucide-react";
 import { api } from "../ipc";
 import { keeper } from "../memo/keep";
-import { Blocks, Link, textOf, toggle, markdown } from "../memo/render";
+import { Blocks, Link, textOf } from "../memo/render";
+import { check } from "../memo/check";
+import { caretAt, type Caret } from "../memo/caret";
 import { Entry } from "../editor/Entry";
 import { useImages } from "../memo/images";
 import type { Memo } from "../model";
@@ -16,6 +18,7 @@ function Note() {
   const [memo, set] = useState<Memo>();
   // 꺼낸 메모도 본문을 더블클릭하면 고친다. 창이 포커스를 잃거나 Esc면 끝낸다(#7).
   const [editing, edit] = useState<number>();
+  const pressed = useRef<Caret>();
   const images = useImages(memo?.id ?? "", memo?.blocks);
   useEffect(() => {
     if (!editing) return;
@@ -44,7 +47,8 @@ function Note() {
       }
     });
     const p = api.on<Memo>("memo_changed", (v) => {
-      if ("#" + v.id === location.hash) set(v);
+      // 아직 저장하지 못한 더 새 글이 있으면 그것을 보인다.
+      if ("#" + v.id === location.hash) set({ ...v, ...keeper.unsaved(v.id) });
     });
     const l = api.on("leaving", async () => {
       edit(undefined);
@@ -137,23 +141,21 @@ function Note() {
       {!fold && (
         <div
           className={"memo-body" + (editing ? " edit" : "")}
-          onDoubleClick={() => {
-            if (!m.editLock && m.kind === "text" && !editing) edit(performance.now());
+          onDoubleClick={(e) => {
+            if (m.editLock || m.kind !== "text" || editing || (e.target as Element).closest("label,button")) return;
+            pressed.current = caretAt(e.currentTarget, e.clientX, e.clientY);
+            edit(performance.now());
           }}
         >
           {editing && !m.editLock ? (
-            <Entry memo={m} start={editing} changed={set} />
+            <Entry memo={m} start={editing} at={pressed.current} changed={set} />
           ) : m.kind === "link" && m.url ? (
             <Link href={m.url}>{m.url}</Link>
           ) : (
           <Blocks
             blocks={m.blocks}
             images={images}
-            check={(id) => {
-              if (m.editLock) return;
-              const b = toggle(m.blocks, id);
-              keeper.save(m, b, markdown(b, m.md)).then(set);
-            }}
+            check={(id) => void (m.editLock || check(m, id, set))}
           />
           )}
         </div>

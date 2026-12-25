@@ -3,6 +3,7 @@ import type Editor from "./Editor";
 import type { Memo } from "../model";
 import { api } from "../ipc";
 import { keeper } from "../memo/keep";
+import type { Caret } from "../memo/caret";
 let ready: typeof Editor | undefined;
 let inputs = 0;
 const load = () => import("./Editor").then((m) => (ready = m.default));
@@ -27,10 +28,13 @@ export function linesMd(s: string) {
 export function Entry({
   memo,
   start,
+  at,
   changed,
 }: {
   memo: Memo;
   start: number;
+  /** 두 번 눌러 고칠 때 누른 자리. */
+  at?: Caret;
   changed: (m: Memo) => void;
 }) {
   const [Full, set] = useState(() => ready);
@@ -66,7 +70,7 @@ export function Entry({
   if (Full && !composing) {
     handedOff.current = true;
     return (
-      <Full memo={memo} changed={changed} start={start} draft={draft.current} />
+      <Full memo={memo} changed={changed} start={start} at={at} draft={draft.current} />
     );
   }
   return empty ? (

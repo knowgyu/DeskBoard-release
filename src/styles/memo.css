@@ -63,6 +63,12 @@ article {
 }
 .task {
   gap: var(--space-2);
+}
+/* 16px 네모보다 조금 넓게 눌린다. 위아래를 더 넓히면 한 줄(22px)보다 커져 스크롤이 생긴다. */
+.task .box {
+  display: grid;
+  padding: 3px 4px;
+  margin: 0 -4px;
   cursor: pointer;
 }
 .task input {
