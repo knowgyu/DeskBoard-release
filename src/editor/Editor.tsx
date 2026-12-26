@@ -17,6 +17,7 @@ import { api } from "../ipc";
 import { keeper } from "../memo/keep";
 import { lines } from "./Entry";
 import { place } from "./place";
+import { keepView } from "./last";
 import type { Caret } from "../memo/caret";
 import { copyImage } from "../memo/clip";
 import { pasteBeside } from "../signals";
@@ -66,6 +67,8 @@ export default function Editor({
       return src;
     },
   });
+  const kept = useRef<typeof editor>();
+  if (kept.current !== editor) keepView((kept.current = editor));
   // 편집기가 받아 간 blob: 주소는 편집이 끝나면 놓아 준다.
   useEffect(
     () => () => {

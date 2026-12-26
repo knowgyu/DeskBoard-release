@@ -1,4 +1,5 @@
 import { Idle } from "./Idle";
+import { Safe } from "./Safe";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef } from "react";
 import { Pin, Minus, X, Lock, LockOpen } from "lucide-react";
@@ -165,7 +166,9 @@ function Note() {
 }
 createRoot(document.querySelector("#root")!).render(
   <>
-    <Note />
+    <Safe>
+      <Note />
+    </Safe>
     <Idle />
   </>,
 );

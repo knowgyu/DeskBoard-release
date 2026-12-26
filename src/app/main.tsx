@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../ipc";
 import { keeper, RETRYING } from "../memo/keep";
 import { Board } from "./Board";
+import { Safe } from "./Safe";
 
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import "../../design/tokens.css";
@@ -24,7 +25,9 @@ function App() {
   }, []);
   return (
     <>
-      <Board />
+      <Safe>
+        <Board />
+      </Safe>
       {error && (
         <div role="alert" onClick={() => setError("")}>
           {error}
