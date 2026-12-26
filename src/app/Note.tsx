@@ -14,6 +14,7 @@ import type { Memo } from "../model";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import "../../design/tokens.css";
 import "../styles/note.css";
+import "../styles/blocks.css";
 import "./theme";
 function Note() {
   const [memo, set] = useState<Memo>();

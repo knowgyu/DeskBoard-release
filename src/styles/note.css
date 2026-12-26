@@ -32,37 +32,9 @@ button {
   cursor: pointer;
 }
 .memo-body {
-  white-space: pre-wrap;
   overflow: auto;
   overflow-wrap: anywhere;
   padding-bottom: var(--space-3);
-}
-h1,
-h2,
-h3 {
-  font: 600 16px/22px var(--font-sans);
-  margin: 0 0 var(--space-2);
-}
-img {
-  max-width: 100%;
-}
-.task {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.task .box {
-  display: grid;
-  padding: 3px 4px;
-  margin: 0 -4px;
-  cursor: pointer;
-}
-.task input {
-  margin: 0;
-}
-.task input:checked + span {
-  text-decoration: line-through;
-  color: var(--memo-meta);
 }
 .memo-body.edit {
   user-select: text;
@@ -73,5 +45,4 @@ img {
   color: var(--accent-text);
   text-decoration: underline;
   cursor: pointer;
-  word-break: break-all;
 }

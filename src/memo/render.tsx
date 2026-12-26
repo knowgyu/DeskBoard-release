@@ -166,13 +166,19 @@ export function Blocks({ blocks, check, images }: Props) {
               break;
             case "numberedListItem":
               item = (
-                <div {...mark}>
-                  {++number}. {v}
+                <div className="item" {...mark}>
+                  <span className="mark">{++number}.</span>
+                  <span>{v}</span>
                 </div>
               );
               break;
             case "bulletListItem":
-              item = <div {...mark}>• {v}</div>;
+              item = (
+                <div className="item" {...mark}>
+                  <span className="mark">•</span>
+                  <span>{v}</span>
+                </div>
+              );
               break;
             case "quote":
               item = <blockquote {...mark}>{v}</blockquote>;

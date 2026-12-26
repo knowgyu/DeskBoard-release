@@ -1,0 +1,142 @@
+/* 메모 속 블록의 모양. 판과 꺼낸 메모 창이 함께 쓴다.
+   볼 때(render.tsx)와 쓸 때(BlockNote, editor.css)가 같은 자리에 같은 줄로 보여야 한다. 간격은 쓸 때를 기준으로 한다:
+   블록마다 위아래 3px, 목록 글은 24px 들여 쓴다. 시험 tests/real/size.mjs가 줄마다 견준다.
+   data-block은 볼 때 그린 블록에만 있다. */
+.memo-body {
+  white-space: break-spaces;
+}
+/* 제목(design/tokens.css의 memo-h1, memo-h2, memo-title).
+   .memo-body를 두 번 쓴 것은 편집기가 제목 크기를 지우는 규칙(.bn-default-styles h1)을 늘 이기기 위해서다. */
+.memo-body.memo-body h1 {
+  font: 600 22px/30px var(--font-sans);
+}
+.memo-body.memo-body h2 {
+  font: 600 18px/26px var(--font-sans);
+}
+.memo-body.memo-body :is(h3, h4, h5, h6) {
+  font: 600 16px/22px var(--font-sans);
+}
+.memo-body [data-block]:not(img, table, .code) {
+  margin: 0;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.memo-body .nested {
+  padding-left: 24px;
+}
+.memo-body .item {
+  display: flex;
+}
+.memo-body .item > .mark {
+  box-sizing: border-box;
+  flex: none;
+  min-width: 24px;
+  padding-right: 4px;
+  text-align: center;
+}
+.memo-body .item > .mark + span {
+  flex: 1;
+  min-width: 0;
+}
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+/* 16px 네모보다 조금 넓게 눌린다. 위아래를 더 넓히면 한 줄(22px)보다 커진다. */
+.task .box {
+  display: grid;
+  padding: 3px 4px;
+  margin: 0 -4px;
+  cursor: pointer;
+}
+.task input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: currentColor;
+}
+.task .box:has(input:checked) + span {
+  text-decoration: line-through;
+  color: var(--memo-meta);
+}
+.memo-body img {
+  max-width: 100%;
+}
+.memo-body .slide-label {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--memo-meta);
+}
+.memo-body blockquote[data-block] {
+  position: relative;
+  padding-left: calc(1em + 2px);
+}
+/* 세로줄은 글 높이만큼만 긋는다. */
+.memo-body blockquote[data-block]::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 0;
+  width: 2px;
+  background: currentColor;
+}
+.memo-body pre,
+code {
+  font-family: var(--font-mono);
+}
+/* 코드 블록: 메모 색 위에 살짝 어두운 상자, 줄바꿈 없이 가로로 넘긴다. */
+.memo-body .code {
+  position: relative;
+  display: flow-root; /* 위아래 간격이 옆 블록과 합쳐져 좁아지지 않게 */
+}
+.memo-body .code pre {
+  margin: var(--space-1) 0;
+  padding: 11px var(--space-3);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+  overflow-x: auto;
+  tab-size: 2;
+}
+.memo-body .code .copy {
+  position: absolute;
+  top: 10px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--surface, Canvas);
+  color: var(--ink-muted);
+  box-shadow: var(--shadow-memo);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.memo-body .code:hover .copy,
+.memo-body .code .copy:focus-visible {
+  opacity: 1;
+}
+.memo-body pre code {
+  background: none;
+  padding: 0;
+}
+.memo-body :not(pre) > code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 0.92em;
+}
+.memo-body table[data-block] {
+  margin: 3px 0;
+  border-collapse: collapse;
+}
+.memo-body [data-block] td {
+  padding: 5px var(--space-1);
+  border: 1px solid var(--memo-meta);
+}
+.memo-body .quick {
+  padding: 3px 0;
+}

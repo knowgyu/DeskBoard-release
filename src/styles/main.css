@@ -1,6 +1,7 @@
 /* 판 창의 스타일. 뒤에 온 규칙이 이기므로 순서를 바꾸지 않는다. */
 @import "./base.css";
 @import "./memo.css";
+@import "./blocks.css";
 @import "./panels.css";
 @import "./schedule.css";
 @import "./settings.css";

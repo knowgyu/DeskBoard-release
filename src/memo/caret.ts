@@ -1,6 +1,6 @@
 /** 글에서 누른 자리: 몇 번째 블록의, 블록 끝에서 몇 글자 앞인지.
  *  편집기는 줄 배치가 조금 달라서 화면 좌표로는 다른 줄에 떨어질 수 있다.
- *  끝에서 세는 것은 그린 글에만 "• "나 "1. "이 앞에 붙어 있어서다. */
+ *  끝에서 세는 것은 그린 글에만 "•"나 "1."이 앞에 붙어 있어서다. */
 export type Caret = { block: number; tail: number };
 
 const within = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));

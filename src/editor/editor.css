@@ -23,6 +23,24 @@
 .edit .bn-inline-content {
   min-width: 0;
 }
+/* 체크 네모도 볼 때(.task input)와 같은 크기로 둔다. 네모가 줄보다 크면 그 줄만 높아진다. */
+.edit .bn-block-content[data-content-type="checkListItem"] input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px var(--space-2) 3px 0;
+  accent-color: currentColor;
+}
+.edit .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  color: var(--memo-meta);
+}
+.edit .bn-inline-content a {
+  color: var(--accent-text);
+}
+.edit [data-content-type="quote"] blockquote {
+  border-left-color: currentColor;
+  color: inherit;
+}
 /* 편집 중 코드 블록도 판에서 볼 때(.memo-body pre)와 같은 모습으로 둔다. */
 .edit .bn-block-content[data-content-type="codeBlock"] {
   background: color-mix(in srgb, currentColor 8%, transparent);
@@ -41,6 +59,7 @@
 }
 .edit .bn-inline-content code {
   font-family: var(--font-mono);
+  font-size: 0.92em;
   padding: 0 4px;
   border-radius: 4px;
   background: color-mix(in srgb, currentColor 8%, transparent);
