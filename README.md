@@ -11,6 +11,10 @@
 
 **[⬇ Windows x64 설치 파일 (1.7.12)](https://github.com/knowgyu/DeskBoard-release/releases/latest/download/DeskBoard-win-x64-setup.exe)** · [릴리즈 노트와 SHA-256](https://github.com/knowgyu/DeskBoard-release/releases/latest) · [바뀐 점](CHANGELOG.md)
 
+<a href="docs/assets/DeskBoard-intro.mp4"><img src="docs/assets/deskboard-intro.webp" alt="DeskBoard 소개 영상: 더블클릭으로 메모를 쓰고, 새벽 4시에 지난 메모가 달력 날짜로 정리되는 모습"></a>
+
+<sub>예시 내용으로 다시 그린 소개 영상입니다. 누르면 큰 영상 파일(24초, 소리 없음)로 이동합니다.</sub>
+
 <img src="docs/assets/board-light.png" alt="DeskBoard 판: 왼쪽 달력, 가운데 메모, 오른쪽 오늘 시간표">
 
 </div>
