@@ -18,6 +18,7 @@ import { keeper } from "../memo/keep";
 import { lines } from "./Entry";
 import { place } from "./place";
 import { keepView } from "./last";
+import { listNumbers } from "./numbers";
 import type { Caret } from "../memo/caret";
 import { copyImage } from "../memo/clip";
 import { pasteBeside } from "../signals";
@@ -54,6 +55,7 @@ export default function Editor({
   const blobs = useRef<string[]>([]);
   const editor = useCreateBlockNote({
     dictionary: ko,
+    extensions: [listNumbers()],
     initialContent: draft
       ? (lines(draft) as any)
       : memo.blocks.length

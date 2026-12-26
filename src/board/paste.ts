@@ -37,6 +37,6 @@ export function sheetCells(html: string, text: string): string[][] | undefined {
 /** 표가 잘리지 않을 메모 폭(한글은 두 칸으로 센다). */
 export function sheetWidth(rows: string[][]) {
   const size = (s: string) => [...s].reduce((n, c) => n + (c > "\u00ff" ? 14 : 8), 0);
-  const wide = rows[0].reduce((n, _, k) => n + Math.min(200, Math.max(...rows.map((r) => size(r[k])))) + 10, 0);
-  return Math.min(640, Math.max(240, wide + 36));
+  const wide = rows[0].reduce((n, _, k) => n + Math.max(56, Math.min(200, Math.max(...rows.map((r) => size(r[k])))) + 21), 0);
+  return Math.min(640, Math.max(240, wide + 68));
 }

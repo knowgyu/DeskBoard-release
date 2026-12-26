@@ -10,13 +10,26 @@ export function place(editor: BlockNoteEditor<any, any, any>, at?: Caret) {
       if (found) return false;
       if (node.type.name !== "blockContainer" || ++n !== at.block) return true;
       found = true;
-      const start = pos + 2; // blockContainer와 그 안의 글 블록을 여는 자리
+      let start = pos + 2; // blockContainer와 그 안의 글 블록을 여는 자리
+      let inside = node.firstChild;
+      if (at.cell !== undefined) {
+        let cells = -1;
+        node.firstChild?.descendants((t, p) => {
+          if (!/^table(Cell|Header)$/.test(t.type.name)) return true;
+          if (++cells === at.cell) {
+            inside = t;
+            start = pos + 2 + p + 1;
+          }
+          return false;
+        });
+      }
       const texts: { from: number; size: number }[] = [];
-      node.firstChild?.descendants((t, p) => {
+      inside?.descendants((t, p) => {
         // 한 블록 안의 줄바꿈은 글에서는 한 글자다.
         if (t.isText || t.type.name === "hardBreak") texts.push({ from: start + p, size: t.nodeSize });
       });
-      if (!texts.length) editor.setTextCursorPosition(node.attrs.id, "start");
+      if (!texts.length && at.cell !== undefined) editor._tiptapEditor.commands.setTextSelection(start + 1); // 빈 칸
+      else if (!texts.length) editor.setTextCursorPosition(node.attrs.id, "start");
       else {
         let tail = at.tail;
         let i = texts.length - 1;

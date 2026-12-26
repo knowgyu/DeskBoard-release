@@ -16,7 +16,7 @@
 .memo-body.memo-body :is(h3, h4, h5, h6) {
   font: 600 16px/22px var(--font-sans);
 }
-.memo-body [data-block]:not(img, table, .code) {
+.memo-body [data-block]:not(img, .code) {
   margin: 0;
   padding-top: 3px;
   padding-bottom: 3px;
@@ -129,13 +129,42 @@ code {
   background: color-mix(in srgb, currentColor 8%, transparent);
   font-size: 0.92em;
 }
-.memo-body table[data-block] {
-  margin: 3px 0;
-  border-collapse: collapse;
+/* 표: 볼 때와 쓸 때가 같은 짜임이라 여기 한 번만 적는다. 편집기 라이브러리의 규칙을 이기려고 .memo-body를 두 번 쓴다.
+   바깥 여백은 쓸 때 표 둘레에 뜨는 손잡이와 + 단추 자리다. */
+.memo-body .tableWrapper {
+  padding: 9px 22px 22px 9px;
+  overflow: auto hidden;
 }
-.memo-body [data-block] td {
-  padding: 5px var(--space-1);
-  border: 1px solid var(--memo-meta);
+/* 칸은 글만큼 넓어지고, 좁은 메모(240px)에도 세 칸이 들어간다. 편집기 기본값(칸마다 120px)은 두 칸만 되어도 잘린다. */
+.memo-body.memo-body .tableWrapper table {
+  width: auto !important;
+  min-width: 0 !important;
+  border-collapse: collapse;
+  word-break: break-word;
+}
+.memo-body.memo-body .tableWrapper :is(td, th) {
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  text-align: left;
+  vertical-align: top;
+}
+/* 끌어서 너비를 정한 칸(편집기 colwidth, 볼 때 data-fixed)은 그 너비대로 둔다. */
+.memo-body.memo-body .tableWrapper :is(td, th):not([colwidth], [data-fixed]) {
+  min-width: 56px !important;
+}
+.memo-body .tableWrapper th {
+  font-weight: 700;
+}
+.memo-body.memo-body .tableWrapper :is(td, th) > p {
+  margin: 0;
+  min-height: 24px;
+}
+.memo-body.memo-body .tableWrapper [data-text-alignment="center"] {
+  text-align: center;
+}
+.memo-body.memo-body .tableWrapper [data-text-alignment="right"] {
+  text-align: right;
 }
 .memo-body .quick {
   padding: 3px 0;

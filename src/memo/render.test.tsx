@@ -72,3 +72,22 @@ test("FR02_그린_블록마다_자리_표시가_하나씩_있다", () => {
   // 편집기는 하위 블록까지 앞에서부터 센 차례로 같은 블록을 찾는다.
   expect(renderToStaticMarkup(<Blocks blocks={blocks} />).match(/data-block/g)?.length).toBe(blocks.length + 1);
 });
+test("FR02_안쪽_목록_기호와_번호는_편집기와_같다", () => {
+  const li = (type: string, children: unknown[] = [], props = {}) => ({ type, content: "글", props, children });
+  const blocks = [
+    li("bulletListItem", [li("bulletListItem", [li("bulletListItem", [li("bulletListItem")])]), li("checkListItem", [li("bulletListItem")])]),
+    li("paragraph", [li("bulletListItem", [li("bulletListItem")])]),
+    li("numberedListItem", [li("numberedListItem")], { start: 3 }),
+    li("numberedListItem", [li("bulletListItem")]),
+  ] as Parameters<typeof Blocks>[0]["blocks"];
+  const html = renderToStaticMarkup(<Blocks blocks={blocks} />);
+  expect(Array.from(html.matchAll(/class="mark">([^<]+)</g), (m) => m[1])).toEqual(["•", "◦", "▪", "▪", "•", "•", "◦", "3.", "1.", "4.", "•"]);
+});
+test("FR02_표는_머리글과_합친_칸과_정한_너비를_그린다", () => {
+  const cell = (text: string, props = {}) => ({ type: "tableCell", content: [{ type: "text", text }], props });
+  const table = { type: "tableContent", headerRows: 1, columnWidths: [60, undefined], rows: [{ cells: [cell("머리", { colspan: 2, textAlignment: "right" })] }, { cells: ["가", "나"] }] };
+  const html = renderToStaticMarkup(<Blocks blocks={[{ type: "table", content: table }]} />);
+  expect(html).toContain('<col style="width:60px"/><col/>');
+  expect(html).toMatch(/<th colSpan="2"[^>]*data-text-alignment="right"><p>머리<\/p><\/th>/i);
+  expect(html.match(/<td/g)?.length).toBe(2);
+});

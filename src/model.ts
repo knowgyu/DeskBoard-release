@@ -5,12 +5,22 @@ export type Inline = {
   href?: string;
   content?: Inline[];
 };
-export type Cell = string | Inline[] | { content: Inline[] };
+export type Cell =
+  | string
+  | Inline[]
+  | { content: Inline[]; props?: { colspan?: number; rowspan?: number; textAlignment?: string } };
+export type Table = {
+  rows: { cells: Cell[] }[];
+  headerRows?: number;
+  headerCols?: number;
+  /** 끌어서 정한 칸 너비. 정하지 않은 칸은 비어 있다. */
+  columnWidths?: (number | null | undefined)[];
+};
 export type Block = {
   id?: string;
   type: string;
   props?: Record<string, any>;
-  content?: string | Inline[] | { rows: { cells: Cell[] }[] };
+  content?: string | Inline[] | Table;
   children?: Block[];
 };
 export const colors = [
