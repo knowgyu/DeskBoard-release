@@ -132,7 +132,7 @@ export function Frames({
                 />
               ) : (
                 <b
-                  title={past ? undefined : "두 번 눌러 이름 바꾸기"}
+                  title={past ? undefined : "더블클릭해 이름 바꾸기"}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     if (!past) setNaming(g.id);

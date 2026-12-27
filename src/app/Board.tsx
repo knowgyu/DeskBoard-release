@@ -136,10 +136,10 @@ export function Board() {
         {cal.undo && !past && !desk.touched && (
           <button
             style={{ width: "auto" }}
-            title="새벽에 보관함으로 간 어제 메모를 어제 자리 그대로 다시 꺼내 와요"
+            title="지난 보드로 옮겨진 어제 메모를 원래 자리에 다시 가져와요"
             onClick={() => archive("undo")}
           >
-            어제 판 되살리기
+            어제 보드 되살리기
           </button>
         )}
         <FindBox find={find} aiReady={ai.ready} />

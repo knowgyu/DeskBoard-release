@@ -107,7 +107,7 @@ export function useFind(desk: Desk, showArchive: () => void) {
       .catch(() => {
         if (!live) return;
         if (all) results([]);
-        desk.say("다른 날은 찾지 못했어요");
+        desk.say("다른 날의 메모를 찾지 못했어요");
       })
       .finally(() => {
         clearTimeout(slow);
@@ -148,7 +148,7 @@ export function FindBox({ find, aiReady }: { find: Finder; aiReady: boolean }) {
         <input
           ref={find.input}
           onBlur={() => !query && find.foldUp()}
-          placeholder={all ? "모든 날에서 찾기" : "오늘 판에서 찾기"}
+          placeholder={all ? "모든 날에서 찾기" : "오늘 보드에서 찾기"}
           value={query}
           onChange={(e) => find.setQuery(e.target.value)}
           aria-busy={find.preparing}

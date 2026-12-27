@@ -261,7 +261,7 @@ unsafe extern "system" fn pill_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     let old = SelectObject(dc, f);
     SetBkMode(dc, TRANSPARENT as _);
     SetTextColor(dc, 0x00FFFFFF);
-    let t: Vec<u16> = if fill < 1. { "잠깐 멈추면 판에 들어가요" } else { "놓으면 판에 들어가요" }.encode_utf16().collect();
+    let t: Vec<u16> = if fill < 1. { "잠깐 멈추면 보드에 들어가요" } else { "놓으면 보드에 들어가요" }.encode_utf16().collect();
     DrawTextW(dc, t.as_ptr(), t.len() as i32, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, old);
     DeleteObject(f);
@@ -293,7 +293,7 @@ fn pill(s: &mut State, at: Option<POINT>) {
         }
         let k = scale(&s.app);
         let n = |v: f64| (v * k) as i32;
-        SetWindowPos(s.pill as HWND, HWND_TOPMOST, p.x + n(16.), p.y + n(20.), n(196.), n(36.), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(s.pill as HWND, HWND_TOPMOST, p.x + n(16.), p.y + n(20.), n(212.), n(36.), SWP_NOACTIVATE | SWP_SHOWWINDOW);
         InvalidateRect(s.pill as HWND, null(), 0);
     }
 }

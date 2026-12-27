@@ -44,7 +44,7 @@ pub fn current(s: &Store) -> V {
     v
 }
 pub const RULES: &str = "AI 제외 글자를 읽을 수 없어 AI에 보내지 않았어요 · 설정의 AI 연결을 확인해 주세요";
-const BUSY: &str = "설정 파일을 읽을 수 없어 저장하지 않았어요 · 잠시 뒤 다시 해 주세요";
+const BUSY: &str = "설정 파일을 읽을 수 없어 저장하지 않았어요 · 잠시 뒤 다시 시도해 주세요";
 /// 설정 파일. 아직 없으면(처음 설치) `Ok(None)`, 못 열면 오류, 열리지만 설정이 아니면 `Ok(Some(null))`.
 fn saved(root: &Path) -> Result<Option<V>> {
     match patient(|| fs::read(root.join("settings.json"))) {

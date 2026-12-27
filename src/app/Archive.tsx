@@ -20,6 +20,12 @@ export function Archive({
   hits?: Hit[];
 }) {
   const [offset, move] = useState(0);
+  // 지난 보드 목록은 평소에 접어 둔다. 펼친 것은 다음에 켤 때도 남는다.
+  const [listed, list] = useState(() => localStorage.getItem("open:past") === "1");
+  const showList = () => {
+    localStorage.setItem("open:past", listed ? "0" : "1");
+    list(!listed);
+  };
   const width = useWidth("archive", 232, 232, 420);
   const d = new Date(day.day + "T12:00");
   const first = new Date(d.getFullYear(), d.getMonth() + offset, 1);
@@ -29,7 +35,7 @@ export function Archive({
     "-" +
     String(first.getMonth() + 1).padStart(2, "0") +
     "-";
-  const dates = new Map(data.days.map((e) => [e.day, e.count]));
+  const dates = new Map(data.days.map((e) => [e.day, e]));
   return (
     <aside
       className={"panel archive ui-small " + (open ? "" : "mini")}
@@ -47,13 +53,13 @@ export function Archive({
           <button aria-label="다음 달" onClick={() => move(offset + 1)}>
             <ChevronRight />
           </button>
-          <button className="fold" aria-label="지난 판 접기" title="접기" onClick={toggle}>
+          <button className="fold" aria-label="달력 접기" title="접기" onClick={toggle}>
             <ChevronUp />
           </button>
         </div>
       ) : (
         // 접으면 머리줄만 남는다.
-        <button className="folded" aria-label="지난 판" onClick={toggle}>
+        <button className="folded" aria-label="달력 펼치기" onClick={toggle}>
           <CalendarDays />
           <span>
             {d.getMonth() + 1}월 {d.getDate()}일 ({"일월화수목금토"[d.getDay()]})
@@ -72,11 +78,13 @@ export function Archive({
             ))}
             {Array.from({ length: end }, (_, i) => {
               const date = prefix + String(i + 1).padStart(2, "0");
-              const n = dates.get(date) ?? 0;
+              const e = dates.get(date);
+              const n = e?.count ?? 0;
               return (
                 <button
                   key={date}
-                  disabled={!dates.has(date)}
+                  disabled={!e}
+                  title={e && [dayText(date), counts(e), ...(e.titles ?? [])].join("\n")}
                   data-today={date === day.today}
                   aria-pressed={date === day.day}
                   data-notes={n > 0}
@@ -95,6 +103,12 @@ export function Archive({
               );
             })}
           </div>
+          {!hits && (
+            <button className="folded past-list" aria-expanded={listed} onClick={showList}>
+              <span className="ui-label">지난 보드</span>
+              {listed ? <ChevronUp /> : <ChevronDown />}
+            </button>
+          )}
           <div className="results">
             {hits ? (
               hits.map((h) => (
@@ -103,9 +117,8 @@ export function Archive({
                   <Excerpt hit={h} />
                 </button>
               ))
-            ) : (
+            ) : listed && (
               <>
-                <h3 className="ui-label">지난 판</h3>
                 {data.days
                   .filter((e) => e.day < day.today)
                   .map((e) => (
@@ -114,10 +127,7 @@ export function Archive({
                       <span className="what">
                         <b>
                           {dayName(e.day, day.today)}
-                          <small>
-                            메모 {e.count}
-                            {e.slots ? " · 일정 " + e.slots : ""}
-                          </small>
+                          <small>{counts(e)}</small>
                         </b>
                         {e.titles?.map((t, i) => (
                           <span key={i} className="title">
@@ -135,6 +145,8 @@ export function Archive({
     </aside>
   );
 }
+
+const counts = (e: Calendar["days"][number]) => "메모 " + e.count + (e.slots ? " · 일정 " + e.slots : "");
 
 /** 찾은 자리 앞뒤 한 줄. 찾은 말은 강조한다(글자 단위 위치라 한글도 그대로 자른다). */
 function Excerpt({ hit }: { hit: Hit }) {

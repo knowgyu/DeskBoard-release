@@ -148,8 +148,8 @@ impl Store {
     }
     /// 이미 있는 판에 넘어온 메모와 그룹을 더한다. 양쪽에 다 있으면 이미 있는 판의 것을 쓴다.
     fn join(&self, mut there: V, new: &V) -> Result<V> {
-        there.as_object_mut().ok_or("새 날의 판을 읽을 수 없어요")?.remove("rolling");
-        let memos = there["memos"].as_array_mut().ok_or("새 날의 판을 읽을 수 없어요")?;
+        there.as_object_mut().ok_or("새 날의 보드를 읽을 수 없어요")?.remove("rolling");
+        let memos = there["memos"].as_array_mut().ok_or("새 날의 보드를 읽을 수 없어요")?;
         // 넘기다 만 뒤에 어제 판에서 지운 메모는 되살리지 않는다.
         memos.retain(|m| {
             m["carried"] != true || !m["id"].as_str().is_some_and(|id| self.item(id).is_err() && self.root.join("trash").join(format!("{id}.json")).is_file())

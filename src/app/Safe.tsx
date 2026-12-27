@@ -19,7 +19,7 @@ export class Safe extends Component<{ children: ReactNode }, { turn: number; at:
     if (this.state.stuck)
       return (
         <div role="alert" onClick={() => location.reload()}>
-          화면을 그리지 못했어요 · 누르면 다시 열어요
+          화면을 표시하지 못했어요 · 누르면 다시 열어요
         </div>
       );
     return <Fragment key={this.state.turn}>{this.props.children}</Fragment>;

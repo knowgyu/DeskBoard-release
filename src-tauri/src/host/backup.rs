@@ -225,7 +225,7 @@ pub fn later(app: &tauri::AppHandle, root: PathBuf) {
         RUNNING.store(false, Ordering::SeqCst);
         let broken = ASIDE.swap(false, Ordering::SeqCst) || done.as_ref().is_err_and(|e| e == BROKEN);
         if (broken || done.is_err()) && !TOLD.swap(true, Ordering::SeqCst) {
-            let _ = app.emit("store_error", if broken { BROKEN } else { "백업을 만들지 못했어요 · 다시 해 볼게요" });
+            let _ = app.emit("store_error", if broken { BROKEN } else { "백업을 만들지 못했어요 · 다시 시도할게요" });
         }
     });
 }

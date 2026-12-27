@@ -16,7 +16,7 @@ fn first_close(app: &AppHandle) {
         return;
     }
     if app.state::<super::probe::Probe>().0.is_none() {
-        let _ = super::alarm::notice("DeskBoard는 트레이에서 계속 실행 중이에요. 작업 표시줄 오른쪽 아이콘을 누르면 판이 다시 열려요.");
+        let _ = super::alarm::notice("DeskBoard는 트레이에서 계속 실행 중이에요. 작업 표시줄 오른쪽 아이콘을 누르면 보드가 다시 열려요.");
     }
 }
 pub fn show(app: &AppHandle) {

@@ -601,7 +601,7 @@ impl Store {
     pub fn save(&mut self, id: &str, blocks: V, md: &str, expected: &str) -> Result<V> {
         let gone = |_| {
             let deleted = valid_id(id) && self.root.join("trash").join(format!("{id}.json")).exists();
-            if deleted { "지운 메모예요" } else { "판에 없는 메모예요" }
+            if deleted { "지운 메모예요" } else { "보드에 없는 메모예요" }
         };
         let m = self.item(id).map_err(gone)?;
         let old = self.memo(m)?;
@@ -936,7 +936,7 @@ mod tests {
         assert!(s.save(id, json!([]), "둘", "하나").is_err());
         t.join().unwrap();
         assert_eq!(s.save(id, json!([]), "셋", "하나").unwrap()["md"], "셋");
-        assert_eq!(s.save("m_none", json!([]), "", "").unwrap_err(), "판에 없는 메모예요");
+        assert_eq!(s.save("m_none", json!([]), "", "").unwrap_err(), "보드에 없는 메모예요");
         s.hold(id, json!({"md":"막힌 글"})).unwrap();
         assert_eq!(Store::open(dir.clone()).unwrap().unsaved()[id]["md"], "막힌 글");
         s.hold(id, V::Null).unwrap();

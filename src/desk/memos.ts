@@ -39,7 +39,7 @@ export function memoActions(desk: Desk) {
       () => revive(ids),
       async () => {
         await gone(ids);
-        say("방금 넣은 메모를 뺐어요 · Ctrl+Y로 되살려요");
+        say("메모 추가를 되돌렸어요 · Ctrl+Y로 다시 넣을 수 있어요");
       },
     );
   }

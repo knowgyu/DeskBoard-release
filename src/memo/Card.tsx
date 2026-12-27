@@ -241,7 +241,7 @@ export function Card({
           {!past && m.alarm && !m.alarm.fired && (
             <button
               className="alarm-chip"
-              title="알림 바꾸기"
+              title="알림 변경"
               onClick={() => m.editLock ? blocked() : showBell(true)}
             >
               <Bell size={12} />
@@ -283,14 +283,14 @@ export function Card({
               onChange={(e) => setTime(e.target.value)}
             />
             <button type="submit" disabled={!time}>
-              걸기
+              설정
             </button>
           </form>
           {m.alarm && <button onClick={() => alarm()}>알림 끄기</button>}
         </div>
       )}
       {past ? (
-        <button onClick={bring}>오늘로 꺼내 오기</button>
+        <button onClick={bring}>오늘 보드로 가져오기</button>
       ) : (
         !start && (
           <div className="corners">
@@ -310,7 +310,7 @@ export function Card({
             {/* AI 연결 여부와 상관없이 보인다: 미리 걸어 두면 나중에 AI를 켜도 보내지 않는다. */}
             <button
               aria-label="AI에 보내지 않기"
-              title={m.locked ? "AI에 보내지 않는 메모 · 누르면 다시 보내요" : "AI에 보내지 않기"}
+              title={m.locked ? "AI에 보내지 않는 메모 · 누르면 제외를 풀어요" : "AI에 보내지 않기"}
               aria-pressed={m.locked}
               onClick={() => {
                 if (!m.locked) return patch({ locked: true });
@@ -364,12 +364,12 @@ export function Card({
           )}
           {join && (
             <button onClick={join}>
-              고른 메모 묶기 <kbd>Ctrl+G</kbd>
+              선택한 메모 묶기 <kbd>Ctrl+G</kbd>
             </button>
           )}
           {leave && <button onClick={leave}>묶음에서 빼기</button>}
           {back && <button onClick={back}>맨 뒤로 보내기</button>}
-          <button onClick={remove}>지우기</button>
+          <button onClick={remove}>삭제</button>
           </>}
         </div>
       )}
@@ -381,7 +381,7 @@ export function Card({
             data-edge={edge}
             title={
               edge === "se"
-                ? "끌어서 크기 바꾸기 · 두 번 누르면 글에 맞는 높이"
+                ? "드래그해 크기 조절 · 더블클릭하면 글에 맞는 높이로"
                 : undefined
             }
             onDoubleClick={(e) => {

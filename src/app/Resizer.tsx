@@ -39,8 +39,8 @@ export function Resizer({
       className={"resizer " + side}
       role="separator"
       aria-orientation="vertical"
-      aria-label="패널 너비 바꾸기"
-      title="끌어서 너비 바꾸기 · 두 번 누르면 처음 너비"
+      aria-label="패널 너비 조절"
+      title="드래그해 너비 조절 · 더블클릭하면 처음 너비로"
       onDoubleClick={(e) => {
         e.stopPropagation();
         width.reset();

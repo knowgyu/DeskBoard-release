@@ -186,7 +186,7 @@ export default function Editor({
     if (e.clipboardData.getData("text/plain") || files.every((f) => f.type.startsWith("image/"))) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!pasteBeside(memo.id)) window.alert("파일은 판에 붙여 주세요.");
+    if (!pasteBeside(memo.id)) window.alert("파일은 보드에 붙여 주세요.");
   }
   return (
     <div className="editor-host" onKeyDownCapture={fence} onCopyCapture={copy} onPasteCapture={paste}>

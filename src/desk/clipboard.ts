@@ -5,7 +5,7 @@ import type { Memo, Point } from "../model";
 import type { Desk } from "./desk";
 import type { Memos } from "./memos";
 
-const UNKNOWN = "붙일 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요";
+const UNKNOWN = "붙여넣을 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요";
 export const typing = (e: Event) => !!(e.target as Element)?.closest?.("input,textarea");
 
 /** 슬라이드 메모 하나면 슬라이드(+그림), 이미지 메모 하나면 이미지, 아니면 고른 메모의 글. */

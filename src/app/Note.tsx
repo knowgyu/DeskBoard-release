@@ -136,7 +136,7 @@ function Note() {
         <button disabled={m.editLock} aria-label="접기" title="접기" onClick={() => api.drag(m.id, "fold")}>
           <Minus size={14} />
         </button>
-        <button disabled={m.editLock} aria-label="판으로" onClick={() => api.drag(m.id, "dock")}>
+        <button disabled={m.editLock} aria-label="보드로" onClick={() => api.drag(m.id, "dock")}>
           <X size={14} />
         </button>
       </div>

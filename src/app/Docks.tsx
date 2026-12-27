@@ -52,7 +52,7 @@ export function useDocks({ v, today, say, raised }: { v: Day["view"]; today: boo
         const p = { x: (d.x / devicePixelRatio - x) / zoom - w / 2, y: (d.y / devicePixelRatio - y) / zoom - HEAD / 2, w };
         setSpots((s) => ({ ...s, [d.id]: p }));
         setFront(d.id);
-        tell.current("판에 넣었어요 · 밖으로 끌면 원래대로 나와요");
+        tell.current("보드에 넣었어요 · 밖으로 드래그하면 다시 나와요");
       }),
     ];
     void Promise.all(offs).then(() => api.dock("list")).then(setDocked);
@@ -198,7 +198,7 @@ export function Docks({ docks, any, zoom, place, front, raise }: {
           <div className="dock-head ui-label">
             <AppWindow />
             <span>{d.title}</span>
-            <button aria-label="원래 자리로 꺼내기" title="원래 자리로 꺼내기 (두 번 누르기)" onClick={() => home(d.id)}>
+            <button aria-label="원래 자리로 꺼내기" title="원래 자리로 꺼내기 (더블클릭)" onClick={() => home(d.id)}>
               <ArrowUpRight />
             </button>
           </div>

@@ -76,7 +76,7 @@ test("FR11_캡처는_그림_주소는_링크_모르는_것은_알린다", async 
   await put({ text: "https://example.com" });
   await put({ files: [{ type: "" } as File] });
   await put({});
-  expect(log).toEqual(["올림 그림", "link https://example.com", "말 붙일 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요"]);
+  expect(log).toEqual(["올림 그림", "link https://example.com", "말 붙여넣을 수 없는 파일이에요 · 파일로 저장한 뒤 넣어 주세요"]);
 });
 test("쓰는_중이거나_지난_판이면_붙이지_않는다", async () => {
   expect(await put({ text: "글" }, { editing: { id: "a", start: 0 } })).toBe(false);

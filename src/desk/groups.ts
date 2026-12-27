@@ -33,7 +33,7 @@ export function groupActions(desk: Desk) {
       await patch(old);
       await save(before);
     });
-    say("묶었어요 · 이름표를 두 번 누르면 이름을 바꿔요");
+    say("묶었어요 · 이름표를 더블클릭하면 이름을 바꿀 수 있어요");
   }
   /** 묶음을 푼다(메모는 그대로). */
   async function ungroup(gid: string) {

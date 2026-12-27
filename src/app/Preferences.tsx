@@ -140,7 +140,7 @@ function Storage({ p, set, backups, today, restore }: {
       {backups.map((d) =>
         chosen === d ? (
           <div key={d} className="confirm">
-            <span>판을 {text(d)} 상태로 되돌려요. 지금 상태는 따로 백업해 둬요.</span>
+            <span>보드를 {text(d)} 상태로 되돌려요. 지금 상태는 따로 백업해 둬요.</span>
             <div className="row">
               <button className="btn" onClick={() => choose(undefined)}>취소</button>
               <button
@@ -172,7 +172,7 @@ export function Preferences({ p, set, updates, backups, today, restore, children
   backups: string[];
   today: string;
   restore: (day: string) => void;
-  /** AI 연결. "그 밖에" 묶음의 첫 줄에 놓인다. */
+  /** AI 연결. "기타" 묶음의 첫 줄에 놓인다. */
   children?: ReactNode;
 }) {
   function change(patch: Partial<Prefs>) {
@@ -186,11 +186,11 @@ export function Preferences({ p, set, updates, backups, today, restore, children
     <>
       <h3>화면</h3>
       <div className="card">
-        <Choice name="밝기" value={p.theme as "system" | "light" | "dark"}
-          options={[["system", "Windows 따라"], ["light", "밝게"], ["dark", "어둡게"]]}
+        <Choice name="테마" value={p.theme as "system" | "light" | "dark"}
+          options={[["system", "시스템 설정"], ["light", "밝게"], ["dark", "어둡게"]]}
           pick={(theme) => change({ theme })} />
         <div className="row">
-          <span className="name">시간표에 보일 시간</span>
+          <span className="name">시간표 표시 시간</span>
           <span className="range">
             {(["start", "end"] as const).map((k) => (
               <select
@@ -210,15 +210,15 @@ export function Preferences({ p, set, updates, backups, today, restore, children
             ))}
           </span>
         </div>
-        <Choice name="빈 곳을 끌면" value={p.drag}
-          hint={p.drag === "pan" ? "Ctrl+끌기는 여러 개 고르기" : "Space+끌기는 판 움직이기"}
-          options={[["pan", "판 움직이기"], ["select", "여러 개 고르기"]]}
+        <Choice name="빈 곳 드래그" value={p.drag}
+          hint={p.drag === "pan" ? "Ctrl+드래그로 여러 개 선택" : "Space+드래그로 보드 이동"}
+          options={[["pan", "보드 이동"], ["select", "여러 개 선택"]]}
           pick={(drag) => change({ drag })} />
       </div>
-      <h3>알아서 해 주는 일</h3>
+      <h3>자동 기능</h3>
       <div className="card">
-        <Item name="컴퓨터를 켜면 같이 열기">{check("startup")}</Item>
-        <Item name="자리를 비우면 화면 가리기">
+        <Item name="Windows 시작 시 자동 실행">{check("startup")}</Item>
+        <Item name="자리 비움 시 화면 가리기">
           <select value={p.idle} onChange={(e) => change({ idle: +e.target.value })}>
             {[0, 1, 5, 10, 15, 30, 60].map((n) => (
               <option key={n} value={n}>
@@ -227,10 +227,10 @@ export function Preferences({ p, set, updates, backups, today, restore, children
             ))}
           </select>
         </Item>
-        <Item name="아침에 밀린 할 일 알려 주기" hint="지난주 돌아보기도 함께 보여요">{check("morning")}</Item>
-        <Item name="적은 글에서 날짜와 할 일 찾아 주기" hint="알림, 시간표, 체크리스트로 바꿀지 물어봐요">{check("hints")}</Item>
-        <Item name="다른 프로그램 창도 판에 넣기" hint="창을 끌어와 판 위에서 잠깐 멈췄다 놓으면 들어가요">{check("dock")}</Item>
-        <Item name="새 판으로 넘어가는 시각" hint="이때 어제 판이 지난 판으로 넘어가요">
+        <Item name="아침 확인" hint="밀린 할 일과 지난주 돌아보기를 보여 줘요">{check("morning")}</Item>
+        <Item name="날짜·할 일 자동 인식" hint="메모 내용을 알림·시간표·체크리스트로 바꿀지 물어봐요">{check("hints")}</Item>
+        <Item name="다른 프로그램 창 넣기" hint="창을 보드 위로 드래그해 잠깐 멈췄다 놓으면 들어가요">{check("dock")}</Item>
+        <Item name="하루 시작 시각" hint="이때 새 보드가 열리고 어제 보드는 지난 보드로 옮겨져요">
           <input
             type="time"
             value={hh(p.boundary)}
@@ -241,12 +241,12 @@ export function Preferences({ p, set, updates, backups, today, restore, children
           />
         </Item>
       </div>
-      <h3>그 밖에</h3>
+      <h3>기타</h3>
       <div className="card">
         {children}
         <Storage p={p} set={set} backups={backups} today={today} restore={restore} />
         <UpdateControls updates={updates} />
-        <Item name="새 버전 알아서 확인" hint="낮에 2시간마다 확인하고 받아 둬요. 설치는 직접 눌러요">{check("autoUpdate")}</Item>
+        <Item name="업데이트 자동 확인" hint="낮에 2시간마다 확인해 미리 받아 둬요. 설치는 직접 눌러 주세요">{check("autoUpdate")}</Item>
       </div>
     </>
   );

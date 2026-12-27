@@ -11,7 +11,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .is_always_on_top()?;
     let pin = CheckMenuItem::with_id(app, "pin", "상단 고정", true, pinned, None::<&str>)?;
     let menu = MenuBuilder::new(app)
-        .text("open", "판 열기")
+        .text("open", "보드 열기")
         .item(&pin)
         .text("gather", "꺼낸 메모 모으기")
         .text("settings", "설정")

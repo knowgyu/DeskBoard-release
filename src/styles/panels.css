@@ -51,6 +51,11 @@
 .folded:hover {
   background: var(--surface-hover);
 }
+.past-list {
+  width: 100%;
+  justify-content: space-between;
+  color: var(--ink-muted);
+}
 .row .fold {
   flex: 0 0 auto !important;
   color: var(--ink-muted);
@@ -66,7 +71,12 @@
 .archive .row > * {
   flex-shrink: 0;
 }
-.archive .row .fold {
+.archive .past-list {
+  width: 100%;
+  justify-content: space-between;
+  color: var(--ink-muted);
+}
+.row .fold {
   margin-left: auto;
 }
 /* 열 때는 dur-base로 살짝 내려오며 나타나고, 닫을 때는 dur-fast로 흐려진다(#12). */

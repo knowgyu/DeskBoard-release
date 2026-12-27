@@ -81,10 +81,10 @@ export function Notices({
   const name = dayName(moved.day, today).split(" · ")[0];
   return (
     <div className="band-wrap notices">
-      <div className="band ui-body" role="status" title="고정한 메모, 안 끝낸 할 일, 마지막에 쓴 메모는 오늘 판에 남아요">
+      <div className="band ui-body" role="status" title="고정한 메모, 안 끝낸 할 일, 마지막에 쓴 메모는 오늘 보드에 남아요">
         <Archive className="spark" size={16} />
         <span className="what">
-          {name} 메모 {moved.count}개는 지난 판에 있어요
+          {name} 메모 {moved.count}개는 지난 보드에 있어요
         </span>
         <button className="go" onClick={() => void run("moved").then(() => open(moved.day))}>
           보기

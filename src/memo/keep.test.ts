@@ -152,7 +152,7 @@ test("FR08 새 메모로도 못 남기면 될 때까지 다시 한다", async ()
     saved.push(w.md);
     return memo(w.md);
   });
-  k.d.gone = "판에 없는 메모예요";
+  k.d.gone = "보드에 없는 메모예요";
   await expect(k.save(memo("처음"), none, "넘어간 글")).rejects.toBe(RETRYING);
   const p = k.save(memo("처음"), none, "넘어간 글 더");
   ok = true;

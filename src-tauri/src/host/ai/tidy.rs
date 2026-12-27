@@ -67,7 +67,7 @@ pub fn kick(app: &AppHandle, s: &Store) -> Option<i64> {
 
 pub(super) fn start_tidy(app: &AppHandle, s: &Store, cfg: V, manual: bool) -> Result<()> {
     if !ready(&cfg) { return Err("AI 연결을 먼저 확인해 주세요".into()); }
-    let prev = previous(s).ok_or("정리할 이전 판이 없어요")?;
+    let prev = previous(s).ok_or("정리할 이전 보드가 없어요")?;
     // 규칙을 못 읽으면 오늘 한 번뿐인 요청을 쓰지 않는다. 읽히면 그때 한다.
     crate::host::settings::words(&s.root)?;
     let path = tidy_file(s);

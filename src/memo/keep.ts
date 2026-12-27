@@ -2,11 +2,11 @@ import { api, type Unsaved } from "../ipc";
 import type { Block, Memo } from "../model";
 
 /** 다시 해도 안 되는 실패. 나머지는 잠깐 막힌 것으로 보고 다시 한다. */
-const FINAL = /밖에서 고친|편집 잠금|판에 없는|지운 메모/;
+const FINAL = /밖에서 고친|편집 잠금|보드에 없는|지운 메모/;
 const CONFLICT = /밖에서 고친/;
 const DELETED = /지운 메모/;
-const GONE = /판에 없는/;
-export const RETRYING = "저장하지 못했어요 · 계속 다시 해 볼게요";
+const GONE = /보드에 없는/;
+export const RETRYING = "저장하지 못했어요 · 계속 다시 시도할게요";
 export const MOVED = "제자리에 저장할 수 없어 쓰던 글을 새 메모로 남겼어요";
 const WAITS = [500, 1000, 2000, 5000, 10000, 30000];
 

@@ -287,7 +287,7 @@ export function Schedule({
         </div>
       ) : (
         // 접으면 머리줄만 남는다. 다음 일정이 있으면 함께 보인다.
-        <button className="folded" aria-label="시간표 펴기" onClick={() => toggle(true)}>
+        <button className="folded" aria-label="시간표 펼치기" onClick={() => toggle(true)}>
           <Clock />
           <span>{next ? next.start + " " + next.title : "시간표"}</span>
           <ChevronDown />
@@ -297,7 +297,7 @@ export function Schedule({
         <div className="day">
           <b className="ui-title">{dayText(d)}</b>
           <span title={brief}>{brief}</span>
-          {!slots.length && <small>빈 칸을 두 번 누르거나 메모를 끌어다 놓으면 일정이 돼요</small>}
+          {!slots.length && <small>빈 칸을 더블클릭하거나 메모를 끌어다 놓아 일정을 만들어 보세요</small>}
         </div>
       )}
       {open && (
@@ -397,7 +397,7 @@ export function Schedule({
                   </button>
                   <button
                     className="remove"
-                    aria-label="일정 지우기"
+                    aria-label="일정 삭제"
                     onClick={() => remove(b.id)}
                   >
                     <X />

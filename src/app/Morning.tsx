@@ -108,7 +108,7 @@ export function Morning({
             <>
               <div className="hd ui-label">
                 <Clock className="spark-ink" size={16} />
-                판이 있던 날로 3일 넘게 남은 할 일이에요
+                보드를 쓴 날 기준으로 3일 넘게 남은 할 일이에요
               </div>
               {data.stale.map((t) => (
                 <div className="ln stale" key={t.id}>
@@ -164,7 +164,7 @@ export function Morning({
               <div className="acts">
                 {aiReady && !summary && (w.done.length > 0 || w.slots.length > 0 || w.left.length > 0) && (
                   <button disabled={busy} onClick={() => run(async () => setSummary(await api.week()))}>
-                    <Sparkles size={14} /> {busy ? "요약하는 중…" : "AI 요약 붙이기"}
+                    <Sparkles size={14} /> {busy ? "요약하는 중…" : "AI 요약 추가"}
                   </button>
                 )}
                 <button

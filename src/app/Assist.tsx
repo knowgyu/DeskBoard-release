@@ -203,10 +203,10 @@ export function Band({
         <div className="band-list">
           <div className="hd ui-label">
             <Sparkles className="spark-ink" size={16} />
-            AI가 만든 제안이에요. 받은 것만 반영돼요
+            AI가 만든 제안이에요. 적용한 것만 보드에 반영돼요
             <span className="sp" />
             <button disabled={busy} onClick={() => accept(waiting)}>
-              모두 받기
+              모두 적용
             </button>
           </div>
           {waiting.map(({ t, i }) => {
@@ -225,7 +225,7 @@ export function Band({
                   disabled={busy}
                   onClick={() => accept([{ t, i }])}
                 >
-                  받기
+                  적용
                 </button>
                 <button
                   className="no"
@@ -298,7 +298,7 @@ export function SplitPanel({
           <span className="sp" />
           {parts && (
             <button disabled={busy} onClick={accept}>
-              받기
+              적용
             </button>
           )}
           <button className="no" aria-label="닫기" onClick={close}>
@@ -478,7 +478,7 @@ function ModelPicker({ cfg, draft, edit, save, disabled, keyEntered }: {
         </label>
         {canLoad && (
           <button className="btn" disabled={disabled || loading} onClick={() => setRefresh(refresh + 1)}>
-            {loading ? "조회 중…" : needsKey && !refresh ? "저장된 키로 조회" : "새로고침"}
+            {loading ? "불러오는 중…" : needsKey && !refresh ? "저장된 키로 불러오기" : "새로고침"}
           </button>
         )}
       </div>
@@ -568,7 +568,7 @@ export function AiPrefs() {
           <span className="name">AI 연결</span>
           <small className={cfg.kind !== "off" && cfg.ok ? "on" : ""}>
             {cfg.kind === "off"
-              ? "쓰지 않음"
+              ? "사용 안 함"
               : choices.find(([k]) => k === cfg.kind)?.[1] + (cfg.ok ? " · 연결됨" : " · 연결 확인 전")}
           </small>
         </span>
@@ -620,7 +620,7 @@ export function AiPrefs() {
             />
           </label>
           {cfg.has_key && (
-            <button className="btn" disabled={testing} onClick={() => save(draft, "")}>키 지우기</button>
+            <button className="btn" disabled={testing} onClick={() => save(draft, "")}>키 삭제</button>
           )}
         </>
       )}
@@ -664,8 +664,8 @@ export function AiPrefs() {
                 onBlur={() => minute !== cfg.tidyMinute && save(draft)} />
             </label>
           )}
-          <small>{minute >= 0 ? "예약 시각이나 그 뒤 처음 켤 때 하루 한 번 요청해요. 실패해도 자동으로 다시 보내지 않아요." : "판 위의 반짝이 버튼을 누를 때만 정리해요."}</small>
-          <small>아침 정리는 어제 판의 글(고정·꺼낸 메모는 참고용), 나누기는 선택한 글만 보내요. 이미지·AI 제외·편집 잠금 메모는 빼요.</small>
+          <small>{minute >= 0 ? "예약 시각이나 그 뒤 처음 켤 때 하루 한 번 요청해요. 실패해도 자동으로 다시 보내지 않아요." : "보드 위의 반짝이 버튼을 누를 때만 정리해요."}</small>
+          <small>아침 정리는 어제 보드의 글(고정·꺼낸 메모는 참고용), 나누기는 선택한 글만 보내요. 이미지·AI 제외·편집 잠금 메모는 빼요.</small>
           <small>자동 감지는 민감한 정보를 놓칠 수 있어요. 중요한 메모는 직접 AI에서 제외해 주세요.</small>
           <BlockWords />
         </>
