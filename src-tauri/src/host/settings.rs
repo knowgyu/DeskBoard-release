@@ -1,6 +1,6 @@
 use super::{
     probe::Probe,
-    store::{read, write, Result, Store, ERR},
+    store::{patient, read, write, Result, Store, ERR},
 };
 use serde_json::{json, Value as V};
 use std::{
@@ -35,19 +35,64 @@ pub fn current(s: &Store) -> V {
             }
         }
     }
+    // 화면이 "규칙 없음"과 "규칙을 못 읽음"을 구분한다. 못 읽었으면 AI로 보내는 일이 모두 멈춰 있다.
+    if words(&s.root).is_err() {
+        v["aiBlock"] = json!([]);
+        v["aiBlockLost"] = json!(true);
+    }
     v["root"] = json!(s.root);
     v
 }
+pub const RULES: &str = "AI 제외 글자를 읽을 수 없어 AI에 보내지 않았어요 · 설정의 AI 연결을 확인해 주세요";
+const BUSY: &str = "설정 파일을 읽을 수 없어 저장하지 않았어요 · 잠시 뒤 다시 해 주세요";
+/// 설정 파일. 아직 없으면(처음 설치) `Ok(None)`, 못 열면 오류, 열리지만 설정이 아니면 `Ok(Some(null))`.
+fn saved(root: &Path) -> Result<Option<V>> {
+    match patient(|| fs::read(root.join("settings.json"))) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b).ok().filter(V::is_object).unwrap_or(V::Null))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(BUSY.into()),
+    }
+}
 /// FR-64 사용자 규칙: 이 글자가 든 메모는 AI에 보내지 않는다.
-pub fn words(root: &Path) -> Vec<String> {
-    read(root.join("settings.json"))
-        .ok()
-        .and_then(|v| v["aiBlock"].as_array().cloned())
-        .unwrap_or_default()
+/// 규칙이 없는 것과 읽지 못한 것은 다르다. 읽지 못했으면 오류이고, 부른 쪽은 AI에 보내지 않는다.
+pub fn words(root: &Path) -> Result<Vec<String>> {
+    saved(root).map_err(|_| RULES)?.map_or(Ok(vec![]), |v| words_in(&v))
+}
+fn words_in(v: &V) -> Result<Vec<String>> {
+    if !v.is_object() {
+        return Err(RULES.into());
+    }
+    if v["aiBlock"].is_null() {
+        return Ok(vec![]);
+    }
+    Ok(v["aiBlock"]
+        .as_array()
+        .ok_or(RULES)?
         .iter()
         .filter_map(|w| w.as_str().map(|w| w.trim().to_owned()))
         .filter(|w| w.chars().count() >= 2)
-        .collect()
+        .collect())
+}
+/// 바뀐 항목을 저장한다. 못 읽은 설정을 기본값으로 덮어 제외 글자를 잃지 않게 한다.
+fn store(root: &Path, before: &V, patch: &V) -> Result<V> {
+    let broken = match saved(root)? {
+        None => false,
+        Some(v) => {
+            // 깨진 파일은 옆에 남겨 두고 새로 쓴다. 글자는 손으로 옮겨 적을 수 있다.
+            if v.is_null() {
+                let file = root.join("settings.json");
+                fs::copy(&file, root.join(format!("settings.broken-{}.json", ulid::Ulid::new()))).map_err(|_| ERR)?;
+            }
+            words_in(&v).is_err()
+        }
+    };
+    let mut v = merge(before.clone(), patch)?;
+    if broken && patch["aiBlock"].is_null() {
+        // 다른 설정만 바꿨다. 글자를 다시 정할 때까지 "못 읽음"으로 둔다.
+        v["aiBlock"] = json!(false);
+    }
+    write(&root.join("settings.json"), &v)?;
+    Ok(v)
 }
 fn valid_words(v: &V) -> bool {
     v.is_null()
@@ -116,13 +161,14 @@ pub fn sync_preferences(app: &AppHandle, s: &Store) {
 pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) -> Result<V> {
     let s = db.lock().map_err(|_| ERR)?;
     if let Some(patch) = value {
+        // 읽지 못하는 동안의 before는 기본값이다. 자동 실행 등록까지 바꾸기 전에 멈춘다.
+        saved(&s.root)?;
         let before = current(&s);
-        let v = merge(before.clone(), &patch)?;
-        let on = v["startup"].as_bool().ok_or(ERR)?;
+        let on = merge(before.clone(), &patch)?["startup"].as_bool().ok_or(ERR)?;
         if app.state::<Probe>().0.is_none() && before["startup"] != on {
             startup(on)?
         }
-        write(&s.root.join("settings.json"), &v)?;
+        store(&s.root, &before, &patch)?;
         sync_preferences(&app, &s);
     }
     Ok(current(&s))
@@ -210,7 +256,7 @@ pub async fn change_folder(app: AppHandle, db: crate::commands::Db<'_>) -> Resul
     let _still = super::index::still();
     if folder.is_some() {
         let root = db.lock().map_err(|_| ERR)?.root.clone();
-        super::backup::finish(&root)?;
+        super::backup::clear(&root)?;
     }
     let mut s = db.lock().map_err(|_| ERR)?;
     if let Some(f) = folder {
@@ -256,6 +302,46 @@ mod tests {
         let v = merge(v, &json!({"idle":0})).unwrap();
         assert_eq!(v["aiBlock"], json!(["corp-vault"]));
         assert_eq!(v["idle"], 0);
+    }
+    #[test]
+    fn FR64_unreadable_rules_are_not_an_empty_list() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let s = Store::open(root.clone()).unwrap();
+        let file = root.join("settings.json");
+        // 처음 설치, 비워 둔 목록, 목록이 생기기 전의 설정은 규칙이 없는 것이다.
+        assert_eq!(words(&root), Ok(vec![]));
+        for v in [json!({"aiBlock":[]}), json!({"idle":5})] {
+            write(&file, &v).unwrap();
+            assert_eq!(words(&root), Ok(vec![]));
+        }
+        let mut full = merge(base(), &json!({"aiBlock":["bluebird"]})).unwrap();
+        write(&file, &full).unwrap();
+        // 다른 프로그램이 잡고 있으면 보내지도, 기본값으로 덮어쓰지도 않는다.
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        assert_eq!(words(&root), Err(RULES.into()));
+        assert_eq!(current(&s)["aiBlockLost"], true);
+        assert!(store(&root, &current(&s), &json!({"idle":0})).is_err());
+        drop(held);
+        assert_eq!(words(&root), Ok(vec!["bluebird".into()]));
+        assert!(current(&s).get("aiBlockLost").is_none());
+        // 깨진 파일: 다른 설정은 바꿀 수 있지만 글자를 다시 정할 때까지 막혀 있다. 원래 파일은 남는다.
+        fs::write(&file, r#"{"aiBlock":["bluebird""#).unwrap();
+        assert!(words(&root).is_err());
+        store(&root, &current(&s), &json!({"idle":0})).unwrap();
+        assert_eq!(current(&s)["idle"], 0);
+        assert!(words(&root).is_err());
+        store(&root, &current(&s), &json!({"theme":"dark"})).unwrap();
+        assert!(words(&root).is_err());
+        let kept = fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("settings.broken-")).count();
+        assert_eq!(kept, 1);
+        store(&root, &current(&s), &json!({"aiBlock":["bluebird"]})).unwrap();
+        assert_eq!(words(&root), Ok(vec!["bluebird".into()]));
+        full["idle"] = json!(0);
+        full["theme"] = json!("dark");
+        assert_eq!(current(&s)["idle"], full["idle"]);
+        assert!(current(&s).get("aiBlockLost").is_none());
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn FR64_partial_save_validates_result() {

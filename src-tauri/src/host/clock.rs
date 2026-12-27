@@ -84,7 +84,7 @@ pub fn start(app: AppHandle) {
                     let _ = app.emit("day_changed", ());
                 }
                 Err(e) => {
-                    let _ = app.emit("store_error", e);
+                    let _ = app.emit("store_error", format!("새 날로 넘기지 못했어요 · 어제 판에 이어서 쓸 수 있고, 다시 해 볼게요 ({e})"));
                 }
                 _ => {}
             }

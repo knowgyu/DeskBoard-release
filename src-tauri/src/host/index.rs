@@ -407,7 +407,7 @@ mod tests {
             }
             {
                 let mut s = db.lock().unwrap();
-                s.trash(&ids[9], false).unwrap();
+                s.trash(&[&ids[9]], false).unwrap();
                 s.create(at.clone(), "text", json!("새로쓴글")).unwrap();
             }
             println!("worst wait {worst:?}, {during} saved while building");

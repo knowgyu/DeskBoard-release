@@ -103,15 +103,12 @@ impl Store {
             .map(|m| self.memo(m))
             .collect::<Result<Vec<_>>>()?;
         let at = last(&docs, start);
-        let mut kept = vec![];
-        let mut moved = 0;
+        let mut kept: Vec<V> = vec![];
         for (m, doc) in self.items().iter().zip(&docs) {
             if keep(doc, start, at) {
                 let mut item = m.clone();
                 item["carried"] = json!(true);
                 kept.push(item)
-            } else if !blank(doc) {
-                moved += 1;
             }
         }
         // 남은 메모가 하나라도 있는 그룹만 다음 날로 넘어간다.
@@ -124,12 +121,21 @@ impl Store {
                     .collect()
             })
             .unwrap_or_default();
-        let board = json!({"v":1,"day":next,"view":self.board["view"],"memos":kept,"groups":groups});
-        let dest = self.dir(next);
-        if dest.join("board.json").exists() && read(&dest.join("board.json"))? != board {
-            return Err("이미 저장된 판이 있어요".into());
+        let mut board = json!({"v":1,"day":next,"view":self.board["view"],"memos":kept,"groups":groups});
+        let dest = self.dir(next).join("board.json");
+        if dest.exists() {
+            let there = read(&dest)?;
+            // 지난번에 상태를 쓰지 못해 넘기다 만 판이면 아무도 쓰지 않은 것이라 새로 만든다.
+            // 표시가 없으면 사용자가 쓴 판일 수 있다. 그대로 두고 빠진 메모만 더한다.
+            if there["rolling"] != self.day.as_str() {
+                board = self.join(there, &board)?;
+            }
         }
-        write(&dest.join("board.json"), &board)?;
+        let on = |id: &V| board["memos"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == *id));
+        let moved = self.items().iter().zip(&docs).filter(|(m, doc)| !on(&m["id"]) && !blank(doc)).count();
+        let mut draft = board.clone();
+        draft["rolling"] = json!(self.day);
+        write(&dest, &draft)?;
         write(
             &self.root.join(".deskboard/state.json"),
             &json!({"day":next,"previous":self.day,"moved":moved,"told":self.told() + u64::from(moved > 0)}),
@@ -139,6 +145,27 @@ impl Store {
         super::index::maintain(self, None);
         let _ = self.scan_todos();
         Ok(())
+    }
+    /// 이미 있는 판에 넘어온 메모와 그룹을 더한다. 양쪽에 다 있으면 이미 있는 판의 것을 쓴다.
+    fn join(&self, mut there: V, new: &V) -> Result<V> {
+        there.as_object_mut().ok_or("새 날의 판을 읽을 수 없어요")?.remove("rolling");
+        let memos = there["memos"].as_array_mut().ok_or("새 날의 판을 읽을 수 없어요")?;
+        // 넘기다 만 뒤에 어제 판에서 지운 메모는 되살리지 않는다.
+        memos.retain(|m| {
+            m["carried"] != true || !m["id"].as_str().is_some_and(|id| self.item(id).is_err() && self.root.join("trash").join(format!("{id}.json")).is_file())
+        });
+        for (key, extra) in [("memos", &new["memos"]), ("groups", &new["groups"])] {
+            if !there[key].is_array() {
+                there[key] = json!([]);
+            }
+            let have = there[key].as_array_mut().ok_or(ERR)?;
+            for v in extra.as_array().into_iter().flatten() {
+                if !have.iter().any(|h| h["id"] == v["id"]) {
+                    have.push(v.clone());
+                }
+            }
+        }
+        Ok(there)
     }
     /// 지난 판으로 간 메모를 알려 준 날 수. 처음 며칠만 알려 주려고 센다.
     fn told(&self) -> u64 {
@@ -187,7 +214,7 @@ impl Store {
         Ok(())
     }
     pub fn restore_zip(&mut self, name: &str) -> Result<()> {
-        backup::finish(&self.root)?;
+        backup::clear(&self.root)?;
         if !self.backups().iter().any(|d| d == name) {
             return Err(ERR.into());
         }
@@ -275,6 +302,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
+    fn FR20_rolls_after_a_stop_between_the_board_and_the_state() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let day = s.day.clone();
+        let mut make = |t: &str| s.create(json!({"x":1,"y":2}), "text", json!(t)).unwrap()["id"].as_str().unwrap().to_owned();
+        let (pin, gone, late) = (make("고정"), make("보관"), make("나중에 고정"));
+        s.patch(vec![json!({"id":pin,"pinned":true})]).unwrap();
+        let next = (day.parse::<chrono::NaiveDate>().unwrap() + chrono::Duration::days(1)).to_string();
+        let state = dir.join(".deskboard/state.json");
+        let board = dir.join("days").join(&next).join("board.json");
+        let lock = |on: bool| {
+            let mut p = state.metadata().unwrap().permissions();
+            p.set_readonly(on);
+            fs::set_permissions(&state, p).unwrap();
+        };
+        let ids = |s: &Store| s.items().iter().map(|m| m["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        lock(true);
+        for _ in 0..2 {
+            assert!(s.roll(&next, i64::MAX).is_err());
+            assert_eq!((s.day.as_str(), board.exists()), (day.as_str(), true));
+        }
+        // 실패한 뒤에도 어제 판에서 계속 쓴다: 옮기고, 고정하고, 지운다.
+        s.set_view(&day, json!({"x":2,"y":0,"zoom":1})).unwrap();
+        s.patch(vec![json!({"id":late,"pinned":true}), json!({"id":pin,"x":77})]).unwrap();
+        lock(false);
+        let mut s = Store::open(dir.clone()).unwrap();
+        s.roll(&next, i64::MAX).unwrap();
+        assert_eq!(ids(&s), [pin.clone(), late.clone()]);
+        assert_eq!((&s.board["view"]["x"], &s.items()[0]["x"]), (&json!(2), &json!(77)));
+        assert_eq!(read(&state).unwrap()["moved"], 1);
+        assert!(s.board.get("rolling").is_none());
+        let s = Store::open(dir.clone()).unwrap();
+        assert_eq!((s.day.as_str(), ids(&s).len()), (next.as_str(), 2));
+        assert_eq!(read(&board).unwrap().get("rolling"), None);
+
+        // 표시가 없는 판(전 버전이 만들었거나 사용자가 쓴 판)은 덮지 않는다. 빠진 것만 더하고, 지운 것은 되살리지 않는다.
+        write(&state, &json!({"day":day})).unwrap();
+        let mut s = Store::open(dir.clone()).unwrap();
+        let mine = json!({"id":"m_mine","home":next,"x":5,"y":5,"w":240,"carried":false,"pinned":false});
+        let mut old = s.item(&pin).unwrap().clone();
+        old["carried"] = json!(true);
+        old["x"] = json!(9);
+        let mut dead = s.item(&gone).unwrap().clone();
+        dead["carried"] = json!(true);
+        write(&board, &json!({"v":1,"day":next,"view":{"x":8,"y":8,"zoom":1},"memos":[mine, old, dead]})).unwrap();
+        s.trash(&[&gone], false).unwrap();
+        s.roll(&next, i64::MAX).unwrap();
+        assert_eq!(ids(&s), ["m_mine".to_owned(), pin.clone(), late.clone()]);
+        assert_eq!((&s.board["view"]["x"], &s.items()[1]["x"]), (&json!(8), &json!(9)));
+        assert_eq!(read(&state).unwrap()["moved"], 0);
+        assert_eq!(read(s.dir(&day).join("board.json")).unwrap()["memos"].as_array().unwrap().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR16_late_view_goes_to_the_day_it_was_moved_on() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let day = s.day.clone();
+        let next = (day.parse::<chrono::NaiveDate>().unwrap() + chrono::Duration::days(1)).to_string();
+        s.roll(&next, i64::MAX).unwrap();
+        let view = |s: &Store, d: &str| read(s.dir(d).join("board.json")).unwrap()["view"]["x"].clone();
+        // 새 판이 아직 어제 자리 그대로면 함께 옮긴다.
+        s.set_view(&day, json!({"x":3,"y":0,"zoom":1})).unwrap();
+        assert_eq!((view(&s, &day), view(&s, &next)), (json!(3), json!(3)));
+        // 새 판을 이미 옮겼으면 어제 것만 바꾼다.
+        s.set_view(&next, json!({"x":4,"y":0,"zoom":1})).unwrap();
+        s.set_view(&day, json!({"x":5,"y":0,"zoom":1})).unwrap();
+        assert_eq!((view(&s, &day), view(&s, &next)), (json!(5), json!(4)));
+        s.set_view("2001-01-01", json!({"x":6,"y":0,"zoom":1})).unwrap();
+        assert_eq!(s.board["view"]["x"], 4);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn FR62_restore_FR23_undo_FR25_bring_back() {
         let dir = std::env::temp_dir().join(Ulid::new().to_string());
         let mut s = Store::open(dir.clone()).unwrap();
@@ -290,7 +390,7 @@ mod tests {
         let img = s
             .create_image(json!({"x":0,"y":0}), b"\x89PNG\r\n\x1a\n".to_vec())
             .unwrap();
-        s.trash(img["id"].as_str().unwrap(), false).unwrap();
+        s.trash(&[img["id"].as_str().unwrap()], false).unwrap();
         write(&dir.join("settings.json"), &json!({"autoUpdate":false})).unwrap();
         let saved = s.load(None).unwrap();
         let date = day.parse::<chrono::NaiveDate>().unwrap();

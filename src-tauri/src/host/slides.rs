@@ -350,8 +350,8 @@ mod tests {
         let mut s = s;
         let next =
             (day.parse::<chrono::NaiveDate>().unwrap() + chrono::Duration::days(1)).to_string();
-        s.trash(&id, false).unwrap();
-        s.trash(&id, true).unwrap();
+        s.trash(&[&id], false).unwrap();
+        s.trash(&[&id], true).unwrap();
         s.roll(&next, i64::MAX).unwrap();
         assert!(s.item(&id).is_err());
         assert_eq!(stored(&s, &id, Some(day.clone())).unwrap().0, pkg);

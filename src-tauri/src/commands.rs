@@ -70,12 +70,12 @@ pub fn update_layout(db: Db, window: Win, changes: Vec<V>) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn delete_memo(db: Db, id: String) -> Result<()> {
-    db.lock().map_err(|_| ERR)?.trash(&id, false)
+pub fn delete_memos(db: Db, ids: Vec<String>) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.trash(&ids, false)
 }
 #[tauri::command]
-pub fn restore_memo(db: Db, id: String) -> Result<()> {
-    db.lock().map_err(|_| ERR)?.trash(&id, true)
+pub fn restore_memos(db: Db, ids: Vec<String>) -> Result<()> {
+    db.lock().map_err(|_| ERR)?.trash(&ids, true)
 }
 #[tauri::command]
 pub fn set_titlebar_regions(rects: [[i32; 4]; 2]) {
@@ -197,7 +197,7 @@ fn image_bytes(db: Db, id: String, url: String, day: Option<String>) -> Result<V
 }
 
 #[tauri::command]
-pub fn save_view(db: Db, view: V) -> Result<()> {
+pub fn save_view(db: Db, day: String, view: V) -> Result<()> {
     if !view["x"].is_number()
         || !view["y"].is_number()
         || !view["zoom"]
@@ -206,9 +206,7 @@ pub fn save_view(db: Db, view: V) -> Result<()> {
     {
         return Err(ERR.into());
     }
-    let mut s = db.lock().map_err(|_| ERR)?;
-    s.board["view"] = view;
-    s.commit()
+    db.lock().map_err(|_| ERR)?.set_view(&day, view)
 }
 /// 오늘 판의 그룹 목록(이름·색)을 바꾼다. 메모가 어느 그룹인지는 메모의 group 값이다.
 #[tauri::command]
@@ -306,7 +304,7 @@ pub async fn archive_action(
         if op == "restore" {
             // 판을 잡기 전에 마쳐, 기다리는 동안에도 저장이 된다.
             let root = db.lock().map_err(|_| ERR)?.root.clone();
-            crate::host::backup::finish(&root)?;
+            crate::host::backup::clear(&root)?;
         }
         let mut s = db.lock().map_err(|_| ERR)?;
         match op.as_str() {

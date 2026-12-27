@@ -208,11 +208,10 @@ impl Store {
             return Err(ERR.into());
         }
         let path = root.join("days").join(&day).join("board.json");
-        let mut board = if path.exists() {
-            read(path)?
-        } else {
-            json!({"v":1,"day":day,"view":{"x":0,"y":0,"zoom":1},"memos":[]})
-        };
+        let stored = if path.exists() { Some(read(path)?) } else { None };
+        let mut board = stored.clone().unwrap_or_else(|| json!({"v":1,"day":day,"view":{"x":0,"y":0,"zoom":1},"memos":[]}));
+        // 넘기다 만 판이라는 표시(archive.rs의 roll). 이제 이 판을 쓴다.
+        board.as_object_mut().ok_or(ERR)?.remove("rolling");
         for m in board["memos"].as_array_mut().ok_or(ERR)? {
             if m["locked"] == true && m["lockedBy"] != "auto" {
                 m["lockedBy"] = json!("user");
@@ -223,7 +222,9 @@ impl Store {
             return Err(ERR.into());
         }
         let made = s.recover();
-        s.commit()?;
+        if stored.as_ref() != Some(&s.board) {
+            s.commit()?;
+        }
         // 목록에 넣은 다음에 복구 기록을 마무리한다. 여기서 또 꺼져도 다음에 한 번 더 할 뿐이다.
         for m in &made {
             let _ = s.memo(m);
@@ -414,7 +415,7 @@ impl Store {
         } else {
             json!([{"id":bid,"type":"paragraph","content":text}])
         };
-        sensitive::protect(&mut m, &self.parts(&text)?);
+        sensitive::protect(&mut m, &self.parts_here(&text)?);
         // 판 목록까지 쓴 뒤에 복구 기록을 지운다. 그 전에 꺼지면 다음에 켤 때 되살린다(recover).
         self.save_doc(&m, blocks, &text, None)?;
         self.board["memos"]
@@ -493,10 +494,18 @@ impl Store {
         write(&self.todos_path(), &t)
     }
     /// AI로 가는 짧은 글(주간 요약 줄, 질문) 검사. 사용자 규칙 포함.
-    pub fn secret(&self, text: &str, salt: &[u8]) -> bool {
-        !sensitive::fingerprints_with(text, salt, &super::settings::words(&self.root)).is_empty()
+    pub fn secret(&self, text: &str, salt: &[u8]) -> Result<bool> {
+        Ok(!sensitive::fingerprints_with(text, salt, &super::settings::words(&self.root)?).is_empty())
     }
+    /// 이 PC에 저장할 때의 검사. 사용자 규칙을 못 읽어도 글은 저장한다. 보내기 직전에 `parts`로 다시 본다.
+    fn parts_here(&self, md: &str) -> Result<Vec<String>> {
+        self.parts_with(md, &super::settings::words(&self.root).unwrap_or_default())
+    }
+    /// AI로 보내거나 제외를 풀 때의 검사. 사용자 규칙을 못 읽으면 오류다.
     fn parts(&self, md: &str) -> Result<Vec<String>> {
+        self.parts_with(md, &super::settings::words(&self.root)?)
+    }
+    fn parts_with(&self, md: &str, words: &[String]) -> Result<Vec<String>> {
         let file = self.root.join(".deskboard/sensitive.salt");
         let salt = match fs::read(&file) {
             Ok(bytes) if bytes.len() == 32 => bytes,
@@ -508,13 +517,13 @@ impl Store {
             }
             _ => return Err(ERR.into()),
         };
-        Ok(sensitive::fingerprints_with(md, &salt, &super::settings::words(&self.root)))
+        Ok(sensitive::fingerprints_with(md, &salt, words))
     }
 
     // 제외를 먼저 저장한다. 문서 저장이 중단되어도 새 본문이 무방비로 남지 않는다.
-    fn protect_current(&mut self, id: &str, md: &str) -> Result<()> {
+    fn protect_current(&mut self, id: &str, parts: &[String]) -> Result<()> {
         let mut m = self.item(id)?.clone();
-        sensitive::protect(&mut m, &self.parts(md)?);
+        sensitive::protect(&mut m, parts);
         if self.item(id)? != &m {
             self.set_protection(id, m)?;
         }
@@ -553,12 +562,12 @@ impl Store {
             return Err(ERR.into());
         }
         let md = doc["md"].as_str().ok_or(ERR)?;
+        let parts = self.parts(md)?;
         if current.is_some() {
-            self.protect_current(id, md)?;
+            self.protect_current(id, &parts)?;
             let meta = self.item(id)?;
             doc.as_object_mut().ok_or(ERR)?.extend(meta.as_object().ok_or(ERR)?.clone());
         } else {
-            let parts = self.parts(md)?;
             sensitive::protect(&mut doc, &parts);
         }
         Ok(doc)
@@ -605,7 +614,7 @@ impl Store {
         if old["md"] != expected {
             return Err("밖에서 고친 메모가 있어요".into());
         }
-        self.protect_current(id, md)?;
+        self.protect_current(id, &self.parts_here(md)?)?;
         let m = self.item(id)?;
         self.save_doc(m, blocks, md, Some(&old))?;
         super::index::update(self, id, md);
@@ -641,38 +650,87 @@ impl Store {
         self.board = b;
         Ok(())
     }
-    pub fn trash(&mut self, id: &str, restore: bool) -> Result<()> {
-        if !valid_id(id) {
+    /// 여러 메모를 한 번에 지우거나 되살린다. 모두 되거나, 하나라도 안 되면 아무것도 바뀌지 않는다.
+    /// 다시 부르면 이미 된 것은 건너뛴다.
+    pub fn trash<T: AsRef<str>>(&mut self, ids: &[T], restore: bool) -> Result<()> {
+        let mut ids: Vec<&str> = ids.iter().map(AsRef::as_ref).collect();
+        if !ids.iter().all(|id| valid_id(id)) {
             return Err(ERR.into());
         }
-        let file = self.root.join("trash").join(format!("{id}.json"));
+        let file = |s: &Self, id: &str| s.root.join("trash").join(format!("{id}.json"));
+        // 한 번에 부른 목록에 같은 메모가 두 번 있어도 한 번만 다룬다.
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id) && (self.item(id).is_ok() != restore || !(restore || file(self, id).is_file())));
+        let mut board = self.board.clone();
+        let memos = board["memos"].as_array_mut().ok_or(ERR)?;
         if restore {
-            let entry = read(&file)?;
-            if self.item(id).is_ok() || entry["day"] != self.day {
-                return Err(ERR.into());
+            for id in &ids {
+                let entry = read(file(self, id))?;
+                if entry["day"] != self.day || entry["memo"]["id"] != *id {
+                    return Err(ERR.into());
+                }
+                memos.push(entry["memo"].clone());
             }
-            self.board["memos"]
-                .as_array_mut()
-                .ok_or(ERR)?
-                .push(entry["memo"].clone());
-            self.commit()?;
-            super::index::maintain(self, Some(&id));
-            super::backup::remove(&file).map_err(|_| ERR.into())
         } else {
-            let m = self.item(id)?;
-            editable(m)?;
-            write(
-                &file,
-                &json!({"day":self.day,"deleted":Local::now().to_rfc3339(),"memo":m}),
-            )?;
-            self.board["memos"]
-                .as_array_mut()
-                .ok_or(ERR)?
-                .retain(|m| m["id"] != id);
-            self.commit()?;
-            super::index::maintain(self, Some(id));
-            Ok(())
+            for id in &ids {
+                editable(self.item(id)?)?;
+            }
+            memos.retain(|m| !ids.iter().any(|id| m["id"] == *id));
         }
+        let mut made = vec![];
+        let done = (|| {
+            if !restore {
+                let now = Local::now().to_rfc3339();
+                for id in &ids {
+                    let f = file(self, id);
+                    write(&f, &json!({"day":self.day,"deleted":now,"memo":self.item(id)?}))?;
+                    made.push(f);
+                }
+            }
+            write(&self.dir(&self.day).join("board.json"), &board)
+        })();
+        if done.is_err() {
+            // 판에 그대로 있는 메모의 휴지통 기록은 남기지 않는다.
+            for f in made {
+                let _ = fs::remove_file(f);
+            }
+            return done;
+        }
+        self.board = board;
+        for id in &ids {
+            super::index::maintain(self, Some(id));
+            if restore {
+                // 판에는 이미 돌아왔다. 남은 기록은 다음에 지울 때 덮이거나 30일 뒤 사라진다.
+                let _ = super::backup::remove(&file(self, id));
+            }
+        }
+        Ok(())
+    }
+    /// 판을 보던 자리. `day`는 그 자리를 움직인 날이다. 저장을 기다리는 사이 날이 넘어갔으면 그날 판에 남기고,
+    /// 새 판이 아직 물려받은 자리 그대로면 함께 옮긴다.
+    pub fn set_view(&mut self, day: &str, view: V) -> Result<()> {
+        let mut board = self.board.clone();
+        if day != self.day {
+            let state = read(self.root.join(".deskboard/state.json"))?;
+            if state["day"] != self.day || state["previous"] != day || !valid_day(day) {
+                return Ok(());
+            }
+            let file = self.dir(day).join("board.json");
+            let mut old = read(&file)?;
+            let carried = old["view"] == board["view"];
+            old["view"] = view.clone();
+            write(&file, &old)?;
+            if !carried {
+                return Ok(());
+            }
+        }
+        if board["view"] == view {
+            return Ok(());
+        }
+        board["view"] = view;
+        write(&self.dir(&self.day).join("board.json"), &board)?;
+        self.board = board;
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -725,8 +783,19 @@ mod tests {
         write(&root.join("settings.json"), &json!({"aiBlock":["CORP-VAULT"]})).unwrap();
         let sent = s.for_ai(&m).unwrap();
         assert_eq!(sent["lockedBy"], "auto");
-        assert!(s.secret("corp-vault 질문", b"question"));
-        assert!(!s.secret("다른 질문", b"question"));
+        assert!(s.secret("corp-vault 질문", b"question").unwrap());
+        assert!(!s.secret("다른 질문", b"question").unwrap());
+        // 규칙을 못 읽는 동안: 보내는 길은 모두 막히고, 쓰기는 되고, 이미 걸린 제외는 그대로다.
+        let other = s.create(json!({"x":0,"y":0}), "text", json!("평범한 글")).unwrap();
+        fs::write(root.join("settings.json"), "{").unwrap();
+        assert!(s.for_ai(&other).is_err() && s.for_ai(&m).is_err());
+        assert!(s.secret("다른 질문", b"question").is_err());
+        let id = other["id"].as_str().unwrap();
+        s.save(id, json!([]), "corp-vault 새 글", "평범한 글").unwrap();
+        assert_eq!(s.item(m["id"].as_str().unwrap()).unwrap()["lockedBy"], "auto");
+        assert!(s.release_sensitive(m["id"].as_str().unwrap()).is_err());
+        write(&root.join("settings.json"), &json!({"aiBlock":["CORP-VAULT"]})).unwrap();
+        assert_eq!(s.for_ai(&other).unwrap()["lockedBy"], "auto");
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -772,7 +841,7 @@ mod tests {
         let mut s = Store::open(dir.clone()).unwrap();
         assert!(s.patch(vec![json!({"id":id,"editLock":false,"x":3})]).is_err());
         assert!(s.save(id,json!([]),"new","test").is_err());
-        assert!(s.trash(id,false).is_err());
+        assert!(s.trash(&[id], false).is_err());
         s.patch(vec![json!({"id":id,"locked":true})]).unwrap();
         assert_eq!(s.item(id).unwrap()["editLock"],true);
         fs::write(s.path(&m).unwrap().with_extension("md"),"outside").unwrap();
@@ -840,7 +909,7 @@ mod tests {
             assert!(!s.path(&m).unwrap().with_extension("pending").exists());
         }
         // 지운 메모는 돌아오지 않는다.
-        Store::open(dir.clone()).unwrap().trash(&id, false).unwrap();
+        Store::open(dir.clone()).unwrap().trash(&[&id], false).unwrap();
         assert_eq!(Store::open(dir.clone()).unwrap().items().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -872,10 +941,66 @@ mod tests {
         assert_eq!(Store::open(dir.clone()).unwrap().unsaved()[id]["md"], "막힌 글");
         s.hold(id, V::Null).unwrap();
         assert!(!dir.join(".deskboard/unsaved.json").exists());
-        s.trash(id, false).unwrap();
+        s.trash(&[id], false).unwrap();
         assert_eq!(s.save(id, json!([]), "넷", "셋").unwrap_err(), "지운 메모예요");
         let left = fs::read_dir(md.parent().unwrap()).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "tmp")).count();
         assert_eq!(left, 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR09_many_memos_go_and_come_back_together_or_not_at_all() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let mut make = |t: &str, x: i32| s.create(json!({"x":x,"y":2}), "text", json!(t)).unwrap()["id"].as_str().unwrap().to_owned();
+        let ids = [make("하나", 10), make("둘", 20)];
+        let bin = |i: usize| dir.join("trash").join(format!("{}.json", ids[i]));
+        let board = s.dir(&s.day).join("board.json");
+        let same = |s: &Store, n: usize| {
+            let on_disk = read(&board).unwrap();
+            assert_eq!(s.items().len(), n);
+            assert_eq!(on_disk["memos"], s.board["memos"]);
+            assert_eq!(Store::open(dir.clone()).unwrap().board["memos"], s.board["memos"]);
+        };
+        let before = s.board["memos"].clone();
+        // 두 번째 휴지통 파일을 쓸 수 없다.
+        fs::create_dir_all(bin(1)).unwrap();
+        assert!(s.trash(&ids, false).is_err());
+        same(&s, 2);
+        assert!(!bin(0).exists());
+        fs::remove_dir(bin(1)).unwrap();
+        // 판 파일을 쓸 수 없다.
+        let lock = |on: bool| {
+            let mut p = board.metadata().unwrap().permissions();
+            p.set_readonly(on);
+            fs::set_permissions(&board, p).unwrap();
+        };
+        lock(true);
+        assert!(s.trash(&ids, false).is_err());
+        same(&s, 2);
+        assert!(!bin(0).exists() && !bin(1).exists());
+        lock(false);
+        s.trash(&ids, false).unwrap();
+        same(&s, 0);
+        // 이미 지운 것을 다시 지워도 막히지 않는다. 모르는 메모는 오류다.
+        s.trash(&ids, false).unwrap();
+        assert!(s.trash(&["m_none"], false).is_err());
+        // 하나를 되살릴 수 없으면 둘 다 그대로 있고, 원인이 없어지면 둘 다 온다.
+        let away = dir.join("away.json");
+        fs::rename(bin(1), &away).unwrap();
+        assert!(s.trash(&ids, true).is_err());
+        same(&s, 0);
+        fs::rename(&away, bin(1)).unwrap();
+        lock(true);
+        assert!(s.trash(&ids, true).is_err());
+        same(&s, 0);
+        lock(false);
+        for _ in 0..2 {
+            s.trash(&ids, true).unwrap();
+            same(&s, 2);
+        }
+        assert_eq!(s.board["memos"], before);
+        assert_eq!(s.memo(s.item(&ids[1]).unwrap()).unwrap()["md"], "둘");
+        assert!(!bin(0).exists() && !bin(1).exists());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -947,9 +1072,9 @@ mod tests {
             true
         );
         assert!(s.save(id, json!([]), "", "한글").is_err());
-        s.trash(id, false).unwrap();
+        s.trash(&[id], false).unwrap();
         assert!(s.items().is_empty());
-        s.trash(id, true).unwrap();
+        s.trash(&[id], true).unwrap();
         assert_eq!(s.items().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }

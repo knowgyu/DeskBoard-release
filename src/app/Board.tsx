@@ -57,13 +57,14 @@ export function Board() {
   leave.current = async () => {
     edit(undefined);
     await new Promise((r) => setTimeout(r, 50));
-    await Promise.all([flushAll(), keeper.settle()]);
+    await Promise.all([flushAll(), keeper.settle(), desk.settle()]);
   };
   useEffect(() => {
     const off = api.on("leaving", () => void leave.current().finally(api.left));
     return () => void off.then((f) => f());
   }, []);
   async function archive(op: string, date = "", id?: string) {
+    await desk.settle();
     await api.archive(op, date, id);
     // 판이 통째로 바뀌면 전에 하던 일은 되돌릴 수 없다.
     if (op !== "bring") history.forget();
@@ -90,10 +91,13 @@ export function Board() {
       removeEventListener("resize", resize);
     };
   }, []);
+  // 창에 한 번만 걸고, 놓을 때는 지금 화면의 자리를 쓴다(#17).
+  const dropped = useRef<(paths: string[], at: { x: number; y: number }) => void>(() => {});
+  dropped.current = (paths, at) => void (past || memos.files(paths, desk.point(at.x, at.y)));
   useEffect(() => {
-    const off = api.drop((paths, at) => void (past || memos.files(paths, desk.point(at.x, at.y))));
+    const off = api.drop((paths, at) => dropped.current(paths, at));
     return () => void off.then((f) => f());
-  }, [v, past]);
+  }, []);
   // 입력은 늘 지금 화면의 상태로 다룬다.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) =>

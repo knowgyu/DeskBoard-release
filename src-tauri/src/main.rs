@@ -62,8 +62,8 @@ fn main() {
             unsaved,
             host::leave::left,
             update_layout,
-            delete_memo,
-            restore_memo,
+            delete_memos,
+            restore_memos,
             set_titlebar_regions,
             control,
             maximized,
@@ -91,7 +91,8 @@ fn main() {
             if !custom {
                 let _ = host::settings::startup(host::settings::current(&db)["startup"] == true);
             }
-            host::clock::check(&mut db).map_err(std::io::Error::other)?;
+            // 새 날로 넘기지 못해도 어제 판으로 연다. 까닭은 clock이 알리고, 될 때까지 다시 한다.
+            let _ = host::clock::check(&mut db);
             app.manage(host::probe::Probe(
                 custom.then(|| db.root.join(".deskboard")),
             ));

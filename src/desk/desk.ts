@@ -6,6 +6,7 @@ import { load } from "./load";
 import { duration, sweep } from "./motion";
 import { keeper } from "../memo/keep";
 import { createHistory } from "./undo";
+import { createViews, sameView } from "./views";
 
 export type Patch = { id: string } & Partial<Layout>;
 /** 판의 상태와, 모든 기능이 같이 쓰는 기본 동작. 기능은 Board.tsx가 아니라 이것을 받아 쓴다. */
@@ -32,6 +33,7 @@ export function useDesk() {
   const latest = useRef(day);
   latest.current = day;
   const history = useRef(createHistory()).current;
+  const views = useRef(createViews(api.view)).current;
   /** 마지막 마우스 자리. 붙여넣기가 여기에 놓는다. */
   const mouse = useRef({ x: innerWidth / 2, y: innerHeight / 2 });
   /** 글이 바뀐 메모를 알려 받을 곳(다음 행동 제안). */
@@ -99,11 +101,15 @@ export function useDesk() {
   /** 화면 좌표 → 판 좌표. */
   const point = (x: number, y: number) => ({ x: (x - v.x) / z, y: (y - v.y) / z });
   function view(next: Day["view"], save = true) {
-    set((d) => d && { ...d, view: next });
-    if (save && !past) api.view(next);
+    set((d) => (d && !sameView(d.view, next) ? { ...d, view: next } : d));
+    // 띠처럼 오래 걸어 둔 곳에서도 부르므로 그릴 때가 아니라 지금의 날을 본다.
+    const now = latest.current;
+    if (save && now && now.day === now.today) views.put(now.day, next);
   }
   function zoom(n: number, x = innerWidth / 2, y = innerHeight / 2) {
     n = Math.min(2, Math.max(0.25, n));
+    // 끝까지 확대하거나 줄인 뒤에는 자리도 그대로다.
+    if (n === z) return;
     const at = point(x, y);
     view({ x: x - at.x * n, y: y - at.y * n, zoom: n });
   }
@@ -143,11 +149,22 @@ export function useDesk() {
   }
 
   // ---------- 날 옮기기 ----------
+  /** 하루를 불러온다. 아직 저장하지 않았거나 불러오는 사이 옮긴 자리를 옛 자리로 되돌리지 않는다. */
+  async function fetch(date?: string) {
+    await views.flush();
+    const turn = views.turn();
+    const d = await load(date);
+    if (d.day !== d.today) return d;
+    const now = latest.current;
+    if (turn !== views.turn() && now?.day === d.day) d.view = now.view;
+    else views.seen(d.day, d.view);
+    return d;
+  }
   async function go(date?: string, id?: string) {
     // 되돌리기 기록은 그대로 둔다: 메모를 지우고 지난 판을 보고 와도 Ctrl+Z로 되살린다.
     edit(undefined);
     select([]);
-    const d = await load(date);
+    const d = await fetch(date);
     const m = d.memos.find((m) => m.id === id);
     if (m) {
       reveal(d, m);
@@ -171,7 +188,7 @@ export function useDesk() {
       roll(undefined);
     }
   }
-  const refresh = async () => set(await load());
+  const refresh = async () => set(await fetch());
   const calendar = async () => setCal(await api.calendar());
   async function reload() {
     await refresh();
@@ -229,7 +246,7 @@ export function useDesk() {
       if (!m || m.kind !== "text" || m.editLock || m.pinned || m.torn || m.alarm) return;
       if (m.md.replace(/^\s*[-*+] \[[ xX]?\]\s*$/gm, "").trim()) return;
       if (latest.current?.day !== latest.current?.today) return;
-      api.remove(prev).then(() => drop([prev]));
+      api.remove([prev]).then(() => drop([prev]));
     }, 400);
     return () => clearTimeout(t);
   }, [editing?.id]);
@@ -238,7 +255,7 @@ export function useDesk() {
     prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, rolling, touched, markTouched,
     selected, select, raised, raise, editing, edit, said, say,
     writable, guard, find, add, drop, show, patch, changed, rewrite,
-    v, z, point, view, zoom, clear, middle, reveal, focus, glow,
+    v, z, point, view, settle: views.flush, zoom, clear, middle, reveal, focus, glow,
     go, refresh, reload,
   };
 }

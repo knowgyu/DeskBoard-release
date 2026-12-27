@@ -46,6 +46,8 @@ export type Prefs = {
   /** FR-71·72: 아침에 오래 남은 할 일과 지난주 돌아보기. */
   morning?: boolean;
   aiBlock?: string[];
+  /** 저장된 제외 글자를 읽지 못했다. 그동안 AI에 보내지 않는다. */
+  aiBlockLost?: boolean;
 };
 /** FR-71·72 아침 확인(로컬). */
 export type Todo = { id: string; memo: string; text: string };
@@ -183,7 +185,8 @@ export const api = {
       },
     );
   },
-  view: (view: Day["view"]) => invoke("save_view", { view }),
+  /** day: 그 자리로 옮긴 날. */
+  view: (day: string, view: Day["view"]) => invoke("save_view", { day, view }),
   groups: (groups: Group[]) => invoke<void>("save_groups", { groups }),
   drag: (id: string, op: string, x = 0, y = 0, dx = 0, dy = 0) =>
     (drag = drag
@@ -219,8 +222,9 @@ export const api = {
   releaseSensitive: (id: string) => invoke<Memo>("release_sensitive", { id }),
   layout: (changes: ({ id: string } & Partial<Layout>)[]) =>
     invoke<void>("update_layout", { changes }),
-  remove: (id: string) => invoke<void>("delete_memo", { id }),
-  restore: (id: string) => invoke<void>("restore_memo", { id }),
+  /** 모두 지우거나(되살리거나) 하나도 바꾸지 않는다. */
+  remove: (ids: string[]) => invoke<void>("delete_memos", { ids }),
+  restore: (ids: string[]) => invoke<void>("restore_memos", { ids }),
   control: (op: string) => invoke<boolean>("control", { op }),
   maximized: () => invoke<boolean>("maximized"),
   snap: () => invoke<void>("snap_layout"),

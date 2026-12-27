@@ -49,7 +49,7 @@ pub(super) fn undo(s: &mut Store, mut snap: Snapshot) -> Result<()> {
         }
     }
     for id in &snap.created {
-        let _ = s.trash(id, false);
+        let _ = s.trash(&[id], false);
         let _ = crate::host::backup::remove(&s.root.join("trash").join(format!("{id}.json")));
     }
     if snap.created.is_empty() {

@@ -2,6 +2,7 @@
 // AI only proposes. Nothing changes until the user presses 받기, and every 받기 can be undone.
 import type { History } from "../desk/undo";
 import { useFlush } from "./flush";
+import { rebase, useLive } from "./draft";
 import { useEffect, useRef, useState } from "react";
 import {
   CalendarClock,
@@ -351,30 +352,43 @@ function reveal(el: Element | null) {
 }
 // FR-64: 사내 토큰 접두사·서버 이름처럼 규칙이 모르는 비밀. 한 줄에 하나, 대소문자 무시.
 function BlockWords() {
-  const [saved, setSaved] = useState<string[]>();
-  const [text, setText] = useState("");
+  /** lost: 저장된 글자를 읽지 못했다. 다시 정할 때까지 AI에 아무것도 보내지 않는다(#22). */
+  const { state, live, put, line } = useLive<{ saved?: string; text: string; lost?: boolean }>({ text: "" });
   const [note, say] = useState("");
   const flush = useFlush();
   useEffect(() => {
     api.prefs().then((p) => {
-      setSaved(p.aiBlock ?? []);
-      setText((p.aiBlock ?? []).join("\n"));
+      const saved = (p.aiBlock ?? []).join("\n");
+      put({ saved, text: saved, lost: p.aiBlockLost });
     });
   }, []);
   // 저장한 것으로 보이기 전에 실제로 저장됐는지 확인한다. 실패하면 false.
-  async function save() {
-    if (!saved) return true;
+  const save = (empty = false) => line.run(() => write(empty));
+  async function write(empty: boolean) {
+    if (live.current.lost) {
+      // 잠깐 잠겼던 것이면 그 사이 읽힌다. 원래 글자를 지우지 않고 새로 적은 것을 더한다.
+      const p = await api.prefs().catch(() => undefined);
+      if (p && !p.aiBlockLost) {
+        const saved = (p.aiBlock ?? []).join("\n");
+        put({ saved, lost: false, text: [saved, live.current.text.trim()].filter(Boolean).join("\n") });
+      }
+    }
+    const { saved, text, lost } = live.current;
+    if (saved === undefined) return true;
     const words = [...new Set(text.split("\n").map((w) => w.trim()).filter(Boolean))];
     if (words.some((w) => w.length < 2 || w.length > 60) || words.length > 50) {
       say("저장하지 않았어요. 한 줄에 2~60자, 50줄까지 넣을 수 있어요");
       return false;
     }
-    if (words.join("\n") === saved.join("\n")) return true;
+    // 읽지 못한 목록을 빈 목록으로 바꾸는 것은 단추로만 한다.
+    if (lost ? !words.length && !empty : words.join("\n") === saved) return true;
     try {
       const next = await api.prefs({ aiBlock: words });
-      setSaved(next.aiBlock ?? []);
-      setText((next.aiBlock ?? []).join("\n"));
-      say(words.length ? "저장했어요. 이 글자가 든 메모는 AI에 보내지 않아요" : "저장했어요");
+      const kept = (next.aiBlock ?? []).join("\n");
+      // 저장하는 사이 더 친 글자는 덮지 않는다. 칸을 떠나거나 닫을 때 저장한다(#23).
+      const same = live.current.text === text;
+      put({ saved: kept, text: same ? kept : live.current.text, lost: next.aiBlockLost });
+      say(!same ? "" : words.length ? "저장했어요. 이 글자가 든 메모는 AI에 보내지 않아요" : "저장했어요");
       return true;
     } catch (e) {
       say("저장하지 않았어요. " + String(e));
@@ -383,20 +397,28 @@ function BlockWords() {
   }
   const box = useRef<HTMLLabelElement>(null);
   flush.current = async () => (await save()) || reveal(box.current);
-  if (!saved) return null;
+  if (state.saved === undefined) return null;
   return (
+    <>
     <label className="col" ref={box}>
       이 글자가 들어간 메모는 AI에 보내지 않기
       <textarea
         rows={3}
         spellCheck={false}
         placeholder={"한 줄에 하나씩 (예: 사내 토큰 앞부분, 서버 이름)"}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={save}
+        value={state.text}
+        onChange={(e) => put({ text: e.target.value })}
+        onBlur={() => void save()}
       />
       {note && <small>{note}</small>}
     </label>
+    {state.lost && (
+      <div className="row">
+        <small role="status">저장된 글자를 읽지 못해 지금은 AI에 아무것도 보내지 않아요. 글자를 다시 적어 주세요.</small>
+        {!state.text.trim() && <button className="btn" onClick={() => void save(true)}>비워 두기</button>}
+      </div>
+    )}
+    </>
   );
 }
 
@@ -476,24 +498,24 @@ function ModelPicker({ cfg, draft, edit, save, disabled, keyEntered }: {
 }
 
 export function AiPrefs() {
-  const [cfg, setCfg] = useState<AiConfig>();
-  const [draft, setDraft] = useState<AiConfig>();
-  const [key, setKey] = useState("");
+  const { state, live, put, line } = useLive<{ cfg?: AiConfig; draft?: AiConfig; key: string }>({ key: "" });
+  const { cfg, draft, key } = state;
+  const setDraft = (next: AiConfig) => put({ draft: next });
   const [keyRevision, setKeyRevision] = useState(0);
   const [testing, test] = useState(false);
   const [result, setResult] = useState("");
   const [detail, setDetail] = useState<AiConfig["detail"]>();
   const flush = useFlush();
   useEffect(() => {
-    api.ai().then((c) => {
-      setCfg(c);
-      setDraft(c);
-    });
+    api.ai().then((c) => put({ cfg: c, draft: c }));
   }, []);
   // 주소·모델·예약 시각·키는 칸을 떠날 때 저장한다. 패널을 바로 닫아도 여기서 저장한다.
   const box = useRef<HTMLDetailsElement>(null);
-  const pending = async () =>
-    !cfg || !draft
+  const pending = async () => {
+    // 하던 저장이 끝난 뒤의 값으로 남은 것을 따진다(#23).
+    await line.idle();
+    const { cfg, draft, key } = live.current;
+    return !cfg || !draft
       ? true
       : key ||
           draft.url !== cfg.url ||
@@ -501,32 +523,35 @@ export function AiPrefs() {
           (draft.tidyMinute ?? 480) !== (cfg.tidyMinute ?? 480)
         ? save(draft, key || undefined)
         : true;
+  };
   flush.current = async () => (await pending()) || reveal(box.current);
   if (!cfg || !draft) return null;
-  async function save(next: AiConfig, k?: string) {
+  function save(next: AiConfig, k?: string) {
+    const before = live.current.draft!;
     setResult("");
-    try {
-      const c = await api.ai(next, k);
-      setCfg(c);
-      setDraft(c);
-      if (k !== undefined || c.url !== cfg?.url) {
-        setKeyRevision((rev) => k ? rev + 1 : 0);
+    setDraft(next);
+    return line.run(async () => {
+      try {
+        const c = await api.ai(next, k);
+        const now = live.current;
+        if (k !== undefined || c.url !== now.cfg?.url) setKeyRevision((rev) => (k ? rev + 1 : 0));
+        put({ cfg: c, draft: rebase(now.draft!, next, c), key: now.key === k ? "" : now.key });
+        return true;
+      } catch (e) {
+        setDraft(rebase(live.current.draft!, next, before));
+        setResult(String(e));
+        return false;
       }
-      setKey("");
-      return true;
-    } catch (e) {
-      setResult(String(e));
-      return false;
-    }
+    });
   }
   async function check() {
     test(true);
     setResult("");
     setDetail(undefined);
-    const c = await api.aiTest().catch((e) => ({ ...cfg!, error: String(e) }));
+    await line.idle();
+    const c = await api.aiTest().catch((e) => ({ ...live.current.cfg!, error: String(e) }));
     test(false);
-    setCfg(c);
-    setDraft(c);
+    put({ cfg: c, draft: c });
     setDetail(c.error ? c.detail : undefined);
     setResult(
       c.error
@@ -590,7 +615,7 @@ export function AiPrefs() {
               }
               disabled={testing}
               value={key}
-              onChange={(e) => setKey(e.target.value)}
+              onChange={(e) => put({ key: e.target.value })}
               onBlur={() => key && save(draft, key)}
             />
           </label>
@@ -606,7 +631,7 @@ export function AiPrefs() {
           draft={draft}
           edit={setDraft}
           save={save}
-          disabled={testing || draft.url !== cfg.url || !!key}
+          disabled={testing || draft.kind !== cfg.kind || draft.url !== cfg.url || !!key}
           keyEntered={keyRevision > 0}
         />
       )}

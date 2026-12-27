@@ -53,9 +53,14 @@ pub fn kick(app: &AppHandle, s: &Store) -> Option<i64> {
         return Local.from_local_datetime(&at).earliest().map(|t| t.timestamp());
     }
     if previous(s).is_some() {
-        if let Err(e) = start_tidy(app, s, cfg, false) {
+        // 30초마다 다시 해 보므로 같은 까닭은 한 번만 알린다.
+        static TOLD: Mutex<Option<String>> = Mutex::new(None);
+        let failed = start_tidy(app, s, cfg, false).err();
+        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = failed.as_ref().filter(|e| told.as_ref() != Some(e)) {
             let _ = app.emit("store_error", e);
         }
+        *told = failed;
     }
     None
 }
@@ -63,6 +68,8 @@ pub fn kick(app: &AppHandle, s: &Store) -> Option<i64> {
 pub(super) fn start_tidy(app: &AppHandle, s: &Store, cfg: V, manual: bool) -> Result<()> {
     if !ready(&cfg) { return Err("AI 연결을 먼저 확인해 주세요".into()); }
     let prev = previous(s).ok_or("정리할 이전 판이 없어요")?;
+    // 규칙을 못 읽으면 오늘 한 번뿐인 요청을 쓰지 않는다. 읽히면 그때 한다.
+    crate::host::settings::words(&s.root)?;
     let path = tidy_file(s);
     let mut running = RUNNING.lock().map_err(|_| ERR)?;
     if running.is_some() || !reserve(&path, &s.day, &prev, manual)? { return Ok(()); }
@@ -82,6 +89,7 @@ pub(super) fn generate(app: &AppHandle, today: &str, prev: &str, cfg: &V) -> Res
     let (root, sent) = {
         let mut s = db(app).lock().map_err(|_| ERR)?;
         if s.day != today { return Ok(()); }
+        crate::host::settings::words(&s.root)?;
         let b = read(s.dir(prev).join("board.json"))?;
         let memos: Vec<V> = b["memos"].as_array().ok_or(ERR)?.iter().filter_map(|m| {
             let before = s.item(m["id"].as_str()?).ok().map(|v| v["locked"] == true);
@@ -182,10 +190,8 @@ pub(super) fn apply_tidy(s: &mut Store, item: &V, from: &str) -> Result<Snapshot
                 mds.push(d["md"].as_str().ok_or(ERR)?.trim_end().to_string());
             }
             s.save(&ids[0], json!(blocks), &(mds.join("\n\n") + "\n"), &first_md)?;
-            for id in &ids[1..] {
-                s.trash(id, false)?;
-                snap.trashed.push(id.clone());
-            }
+            s.trash(&ids[1..], false)?;
+            snap.trashed.extend_from_slice(&ids[1..]);
         }
         "group" => {
             // FR-71: 내용은 그대로, 묶음만 만든다. 자리는 판이 모은다(되돌리면 판 전체가 돌아간다).

@@ -10,7 +10,9 @@ export function useFind(desk: Desk, showArchive: () => void) {
   const { day, past } = desk;
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState("");
-  const [hits, results] = useState<Hit[]>([]);
+  /** of: 어느 검색의 결과인지. 새 답이 오기 전에는 앞 검색의 결과가 그대로 보인다. */
+  const [{ hits, of }, found] = useState<{ hits: Hit[]; of?: string }>({ hits: [] });
+  const asked = JSON.stringify([all, query]);
   /** 오늘 판에 없을 때 알려 줄, 다른 날에서 찾은 메모 수. */
   const [elsewhere, others] = useState(0);
   const [preparing, prepare] = useState(false);
@@ -20,7 +22,8 @@ export function useFind(desk: Desk, showArchive: () => void) {
   const [spread, setSpread] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const before = useRef<Element | null>(null);
-  const cursor = useRef(0);
+  /** Enter로 다음에 갈 결과. 다른 날로 가도 이어서 센다. */
+  const cursor = useRef({ of: "", n: 0 });
 
   function spreadOut() {
     if (!spread) before.current = document.activeElement;
@@ -61,8 +64,9 @@ export function useFind(desk: Desk, showArchive: () => void) {
   }
   /** Enter: 찾은 메모를 차례로 보여 준다. */
   function next() {
-    if (!hits.length) return;
-    const h = hits[cursor.current++ % hits.length];
+    // 앞 검색의 메모로 데려가지 않는다(#15).
+    if (of !== asked || !hits.length) return;
+    const h = hits[cursor.current.n++ % hits.length];
     if (h.day !== day!.day) return void desk.go(h.day, h.id);
     const m = day!.memos.find((m) => m.id === h.id);
     if (!m) return;
@@ -74,7 +78,8 @@ export function useFind(desk: Desk, showArchive: () => void) {
     desk.raise({ id: m.id });
   }
   useEffect(() => {
-    cursor.current = 0;
+    const results = (hits: Hit[]) => found({ hits, of: asked });
+    if (cursor.current.of !== asked) cursor.current = { of: asked, n: 0 };
     others(0);
     if (!query || !day) {
       results([]);
@@ -95,11 +100,15 @@ export function useFind(desk: Desk, showArchive: () => void) {
         if (!live) return;
         if (all) return results(r);
         const ids = new Set(day.memos.map((m) => m.id));
-        const found = new Set(here.map((h) => h.id));
-        results([...here, ...r.filter((h) => h.day === day.day && ids.has(h.id) && !found.has(h.id))]);
+        const shown = new Set(here.map((h) => h.id));
+        results([...here, ...r.filter((h) => h.day === day.day && ids.has(h.id) && !shown.has(h.id))]);
         others(new Set(r.filter((h) => !ids.has(h.id)).map((h) => h.id)).size);
       })
-      .catch(() => live && desk.say("다른 날은 찾지 못했어요"))
+      .catch(() => {
+        if (!live) return;
+        if (all) results([]);
+        desk.say("다른 날은 찾지 못했어요");
+      })
       .finally(() => {
         clearTimeout(slow);
         if (live) prepare(false);

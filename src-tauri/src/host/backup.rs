@@ -3,12 +3,12 @@
 //! 담을 것은 넘기는 순간의 모습이어야 한다. 압축이 끝나기 전에 바뀌거나 지워지는 파일은
 //! 그 직전 모습을 `.deskboard/backup/old`에 남긴다(`keep`). 앱은 파일을 고쳐 쓰지 않고 늘 새 파일로 바꿔 넣으므로
 //! 하드링크 하나면 된다. 압축 도중 꺼지면 목록이 남아 있어 다음에 켤 때 이어서 한다.
-use super::store::{read, write, Result, ERR};
+use super::store::{patient, write, Result, ERR};
 use crate::core::layout::valid_day;
 use serde_json::{json, Value as V};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, ErrorKind::NotFound, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,6 +31,47 @@ fn dir(root: &Path) -> PathBuf {
 }
 fn list(root: &Path) -> PathBuf {
     dir(root).join("list.json")
+}
+/// 적어 둔 백업 목록. 없는 것, 지금 못 여는 것, 깨진 것은 다르다.
+/// 없을 때만 할 일이 없는 것이고, 나머지는 압축하기 전 사본을 지우면 안 된다.
+enum Todo {
+    None,
+    Ready(String, Vec<String>),
+    /// 잠깐 못 연다(백신, 동기화). 다시 하면 된다.
+    Busy,
+    Broken,
+}
+fn todo(root: &Path) -> Todo {
+    let bytes = match patient(|| fs::read(list(root))) {
+        Ok(b) => b,
+        Err(e) if e.kind() == NotFound => return Todo::None,
+        Err(_) => return Todo::Busy,
+    };
+    let v: V = serde_json::from_slice(&bytes).unwrap_or_default();
+    let files = v["files"].as_array().and_then(|a| a.iter().map(|f| f.as_str().map(String::from)).collect::<Option<Vec<_>>>());
+    match (v["name"].as_str().filter(|n| valid_day(n)), files) {
+        (Some(name), Some(files)) => Todo::Ready(name.into(), files),
+        _ => Todo::Broken,
+    }
+}
+const BROKEN: &str = "백업 목록이 깨져 백업을 만들지 못했어요 · 압축하지 못한 사본은 데이터 폴더의 .deskboard에 남겨 두었어요";
+/// 목록이 깨진 백업은 사본째 옆으로 옮겨 둔다. 지우지 않고, 다음 백업도 막지 않는다.
+fn aside(root: &Path) -> Result<()> {
+    let to = root.join(".deskboard").join(format!("backup-broken-{}", ulid::Ulid::new()));
+    patient(|| fs::rename(dir(root), &to)).map_err(|_| ERR)?;
+    waiting().retain(|r| r != root);
+    ASIDE.store(true, Ordering::SeqCst);
+    Ok(())
+}
+/// 옮겨 둔 것을 아직 알리지 않았다.
+static ASIDE: AtomicBool = AtomicBool::new(false);
+/// 남은 백업을 정리한다: 마칠 수 있으면 마치고, 목록이 깨졌으면 사본을 옆에 남긴다.
+pub fn clear(root: &Path) -> Result<()> {
+    if matches!(todo(root), Todo::Broken) {
+        let _one = PACKING.lock().unwrap_or_else(|e| e.into_inner());
+        return aside(root);
+    }
+    finish(root)
 }
 /// 담을 파일(데이터 폴더 기준, `/`로 구분). 이미지는 한 번 쓰면 바뀌지도 지워지지도 않아 매일 백업에 넣지 않는다.
 /// 복원할 때 지금 폴더의 이미지를 그대로 옮겨 온다(restore_zip).
@@ -66,8 +107,10 @@ fn zip(root: &Path, name: &str, files: &[&str]) -> Result<()> {
             let now = fs::read(root.join(f));
             let bytes = match fs::read(old.join(f)) {
                 Ok(b) => b,
+                // 남겨 둔 것이 있는데 못 읽으면 바뀐 뒤의 글을 대신 담지 않는다.
+                Err(e) if e.kind() != NotFound => return Err(e),
                 Err(_) => match now {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) if e.kind() == NotFound => continue,
                     r => r?,
                 },
             };
@@ -89,8 +132,11 @@ pub fn now(root: &Path, name: &str) -> Result<()> {
 /// 지금 모습을 `name`으로 백업하기로 적는다. 이 뒤로 바뀌는 파일은 `keep`이 지킨다.
 pub fn plan(root: &Path, name: &str) -> Result<()> {
     // 다른 날 것이 남아 있으면 먼저 마친다. 같은 날 것이면 넘기기 전에 꺼진 것이니 새로 적는다.
-    if read(list(root)).is_ok_and(|v| v["name"] != name) {
-        finish(root)?;
+    // 못 읽으면 무엇이 남았는지 모르니 지우지 않는다.
+    match todo(root) {
+        Todo::Ready(old, _) if old == name => {}
+        Todo::None => {}
+        _ => clear(root)?,
     }
     let _one = PACKING.lock().unwrap_or_else(|e| e.into_inner());
     forget(root);
@@ -146,13 +192,16 @@ pub fn remove(path: &Path) -> io::Result<()> {
 /// 기다리는 백업이 있으면 지금 마친다. 이미 하고 있으면 끝날 때까지 기다린다.
 pub fn finish(root: &Path) -> Result<()> {
     let _one = PACKING.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(todo) = read(list(root)) else {
-        forget(root);
-        return Ok(());
+    let (name, files) = match todo(root) {
+        Todo::Ready(name, files) => (name, files),
+        Todo::None => {
+            forget(root);
+            return Ok(());
+        }
+        Todo::Busy => return Err(ERR.into()),
+        Todo::Broken => return Err(BROKEN.into()),
     };
-    let name = todo["name"].as_str().filter(|n| valid_day(n)).ok_or(ERR)?;
-    let files: Vec<&str> = todo["files"].as_array().ok_or(ERR)?.iter().filter_map(V::as_str).collect();
-    zip(root, name, &files)?;
+    zip(root, &name, &files.iter().map(String::as_str).collect::<Vec<_>>())?;
     forget(root);
     // 날짜 백업은 14개만 둔다.
     let mut days: Vec<_> = fs::read_dir(root.join("백업")).into_iter().flatten().flatten().map(|e| e.path())
@@ -174,8 +223,9 @@ pub fn later(app: &tauri::AppHandle, root: PathBuf) {
         unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
         let done = finish(&root);
         RUNNING.store(false, Ordering::SeqCst);
-        if done.is_err() && !TOLD.swap(true, Ordering::SeqCst) {
-            let _ = app.emit("store_error", "백업을 만들지 못했어요 · 다시 해 볼게요");
+        let broken = ASIDE.swap(false, Ordering::SeqCst) || done.as_ref().is_err_and(|e| e == BROKEN);
+        if (broken || done.is_err()) && !TOLD.swap(true, Ordering::SeqCst) {
+            let _ = app.emit("store_error", if broken { BROKEN } else { "백업을 만들지 못했어요 · 다시 해 볼게요" });
         }
     });
 }
@@ -204,7 +254,7 @@ mod tests {
         let c = s.create(at.clone(), "text", json!("휴지통 글")).unwrap();
         let id = |m: &V| m["id"].as_str().unwrap().to_owned();
         let file = |m: &V| format!("days/{day}/memos/{}.md", id(m));
-        s.trash(&id(&c), false).unwrap();
+        s.trash(&[id(&c)], false).unwrap();
         write(&root.join("settings.json"), &json!({"idle":7})).unwrap();
         s.patch(vec![json!({"id":a["id"],"pinned":true}), json!({"id":b["id"],"pinned":true})]).unwrap();
         s.roll(&next(&day), i64::MAX).unwrap();
@@ -212,7 +262,7 @@ mod tests {
         // 압축하기 전에 고치고, 지우고, 설정을 바꾸고, 두 번 고친다.
         s.save(&id(&a), json!([]), "넘긴 뒤 글", "넘기기 전 글").unwrap();
         s.save(&id(&a), json!([]), "넘긴 뒤 또", "넘긴 뒤 글").unwrap();
-        s.trash(&id(&b), false).unwrap();
+        s.trash(&[id(&b)], false).unwrap();
         s.create(at, "text", json!("새 날 글")).unwrap();
         write(&root.join("settings.json"), &json!({"idle":9})).unwrap();
         // 압축 도중 꺼졌다 켜진 것처럼: 반쯤 쓴 압축 파일이 남고, 기억이 사라진다.
@@ -233,6 +283,53 @@ mod tests {
         s.restore_zip(&day).unwrap();
         assert_eq!(s.items().len(), 2);
         assert_eq!(s.memo(s.item(&id(&a)).unwrap()).unwrap()["md"], "넘기기 전 글");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn FR62_unreadable_list_never_loses_the_copies() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let mut s = Store::open(root.clone()).unwrap();
+        let first = s.day.clone();
+        let m = s.create(json!({"x":0,"y":0}), "text", json!("첫날")).unwrap();
+        let id = m["id"].as_str().unwrap();
+        s.patch(vec![json!({"id":id,"pinned":true})]).unwrap();
+        s.roll(&next(&first), i64::MAX).unwrap();
+        s.save(id, json!([]), "둘째 날", "첫날").unwrap();
+        let file = format!("days/{first}/memos/{id}.md");
+        let copy = dir(&root).join("old").join(&file);
+        let zip = |day: &str| root.join("백업").join(format!("{day}.zip"));
+        let good = fs::read(list(&root)).unwrap();
+        // 잠깐 못 연다: 마치지도, 다음 날로 넘기지도 않고 사본을 둔다.
+        let held = fs::OpenOptions::new().read(true).share_mode(4).open(list(&root)).unwrap();
+        assert!(finish(&root).is_err());
+        let second = s.day.clone();
+        assert!(s.roll(&next(&second), i64::MAX).is_err());
+        assert_eq!((fs::read_to_string(&copy).unwrap().as_str(), zip(&first).exists()), ("첫날", false));
+        drop(held);
+        // 깨진 목록: 마치지 않고, 목록을 되돌리면 사본의 글이 담긴다.
+        fs::write(list(&root), "{").unwrap();
+        for _ in 0..2 {
+            assert_eq!(finish(&root).unwrap_err(), BROKEN);
+        }
+        assert!(copy.exists() && !zip(&first).exists());
+        fs::write(list(&root), &good).unwrap();
+        finish(&root).unwrap();
+        finish(&root).unwrap();
+        assert_eq!(text(&root, &first, &file).unwrap(), "첫날");
+        assert!(!dir(&root).exists());
+        // 깨진 채 다음 날이 되면 사본을 옆에 두고 넘어간다. 다음 백업도 만들어진다.
+        s.roll(&next(&second), i64::MAX).unwrap();
+        s.save(id, json!([]), "셋째 날", "둘째 날").unwrap();
+        fs::write(list(&root), "{}").unwrap();
+        let third = s.day.clone();
+        s.roll(&next(&third), i64::MAX).unwrap();
+        finish(&root).unwrap();
+        assert_eq!(text(&root, &third, &file).unwrap(), "셋째 날");
+        let aside = fs::read_dir(root.join(".deskboard")).unwrap().flatten().map(|e| e.path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("backup-broken-")).unwrap();
+        assert_eq!(fs::read_to_string(aside.join("old").join(&file)).unwrap(), "둘째 날");
+        assert_eq!(s.memo(s.item(id).unwrap()).unwrap()["md"], "셋째 날");
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

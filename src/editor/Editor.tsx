@@ -21,6 +21,7 @@ import { keepView } from "./last";
 import { listNumbers } from "./numbers";
 import type { Caret } from "../memo/caret";
 import { copyImage } from "../memo/clip";
+import { createBlobs } from "../memo/images";
 import { pasteBeside } from "../signals";
 
 import "./editor.css";
@@ -52,7 +53,7 @@ export default function Editor({
   start: number;
   changed: (m: Memo) => void;
 }) {
-  const blobs = useRef<string[]>([]);
+  const blobs = useRef(createBlobs()).current;
   const editor = useCreateBlockNote({
     dictionary: ko,
     extensions: [listNumbers()],
@@ -64,20 +65,12 @@ export default function Editor({
     uploadFile: (file) => api.upload(memo.id, file),
     resolveFileUrl: async (url) => {
       if (!url.startsWith("../images/")) return "";
-      const src = await api.image(memo.id, url);
-      blobs.current.push(src);
-      return src;
+      return blobs.keep(await api.image(memo.id, url));
     },
   });
   const kept = useRef<typeof editor>();
   if (kept.current !== editor) keepView((kept.current = editor));
-  // 편집기가 받아 간 blob: 주소는 편집이 끝나면 놓아 준다.
-  useEffect(
-    () => () => {
-      for (const src of blobs.current) URL.revokeObjectURL(src);
-    },
-    [],
-  );
+  useEffect(() => blobs.release, []);
   const latest = useRef(memo);
   const timer = useRef<number>();
   const dirty = useRef(false);

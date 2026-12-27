@@ -24,14 +24,12 @@ export function memoActions(desk: Desk) {
     guard(ids);
     // 그 사이 따로 지운 메모는 건너뛴다.
     const here = ids.filter((id) => find(id));
-    for (const id of here) await api.remove(id);
+    if (here.length) await api.remove(here);
     drop(here);
   }
   async function revive(ids: string[]) {
-    for (const id of ids) {
-      await api.restore(id);
-      await keeper.revived(id);
-    }
+    await api.restore(ids);
+    for (const id of ids) await keeper.revived(id);
     await desk.refresh();
   }
   /** 새로 놓은 메모들(새 메모, 붙여넣기, 파일)을 되돌리기 한 번으로 뺄 수 있게 한다. */

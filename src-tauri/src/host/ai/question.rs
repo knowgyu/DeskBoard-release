@@ -18,7 +18,7 @@ pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
             return Ok(json!({"answer":null,"reason":"무엇을 찾을지 알 수 없어요"}));
         }
         // 질문도 AI로 가는 글이다(FR-64).
-        if !sensitive::fingerprints_with(&q, b"question", &crate::host::settings::words(&root(&app)?)).is_empty() {
+        if !sensitive::fingerprints_with(&q, b"question", &crate::host::settings::words(&root(&app)?)?).is_empty() {
             return Ok(json!({"answer":null,"reason":"질문에 민감한 정보가 있어 보내지 않았어요"}));
         }
         crate::host::index::ready(db(&app))?;
@@ -28,6 +28,8 @@ pub async fn ai_ask(app: AppHandle, question: String) -> Result<V> {
             if !ready(&cfg) {
                 return Err("AI 연결이 꺼져 있어요".into());
             }
+            // 못 읽은 메모는 건너뛰지만, 규칙을 못 읽었으면 "관련 메모 없음"이 아니라 그렇다고 알린다.
+            crate::host::settings::words(&s.root)?;
             let mut memos = vec![];
             for (id, day) in crate::host::index::candidates(&s, &terms, suggest::ASK_MAX_MEMOS * 2)? {
                 let board = if day == s.day { s.board.clone() } else { read(s.dir(&day).join("board.json"))? };
@@ -95,7 +97,7 @@ pub async fn ai_week(app: AppHandle) -> Result<String> {
             for (key, label) in [("done", "끝낸 일"), ("slots", "일정"), ("left", "남은 일")] {
                 for v in w[key].as_array().into_iter().flatten() {
                     let text = v["text"].as_str().or(v["title"].as_str()).unwrap_or("").trim().to_owned();
-                    if text.is_empty() || s.secret(&text, b"week") || !week_allowed(&mut s, &v["memo"], &days) {
+                    if text.is_empty() || s.secret(&text, b"week")? || !week_allowed(&mut s, &v["memo"], &days) {
                         continue;
                     }
                     let when = v["day"].as_str().map(|d| format!("{} {} ", &d[5..], v["start"].as_str().unwrap_or(""))).unwrap_or_default();
