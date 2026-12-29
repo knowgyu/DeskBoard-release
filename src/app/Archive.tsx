@@ -7,6 +7,7 @@ import { dayName, dayText } from "../dates";
 export function Archive({
   data,
   day,
+  visit,
   go,
   open,
   toggle,
@@ -14,12 +15,17 @@ export function Archive({
 }: {
   data: Calendar;
   day: Day;
+  /** 날을 골라 열 때마다 바뀐다. */
+  visit: number;
   go: (date?: string, id?: string) => void;
   open: boolean;
   toggle: () => void;
   hits?: Hit[];
 }) {
-  const [offset, move] = useState(0);
+  // 달력에서 둘러보는 달. 어디서든 날을 골라 열면 그 판의 달로 돌아온다.
+  const [browsed, browse] = useState({ visit, by: 0 });
+  const offset = browsed.visit === visit ? browsed.by : 0;
+  const move = (by: number) => browse({ visit, by });
   // 지난 보드 목록은 평소에 접어 둔다. 펼친 것은 다음에 켤 때도 남는다.
   const [listed, list] = useState(() => localStorage.getItem("open:past") === "1");
   const showList = () => {
@@ -93,10 +99,7 @@ export function Archive({
                       "--density": Math.min(6, Math.ceil(n / 4)),
                     } as React.CSSProperties
                   }
-                  onClick={() => {
-                    move(0);
-                    go(date);
-                  }}
+                  onClick={() => go(date)}
                 >
                   {i + 1}
                 </button>

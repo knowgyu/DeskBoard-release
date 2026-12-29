@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Bell, CalendarClock, ListChecks, X } from "lucide-react";
 import type { Desk } from "../desk/desk";
+import { CHANGED } from "../desk/rewrite";
 import { addSlot, titleOf } from "../desk/slots";
 import { convert } from "../memo/convert";
-import { nextActions, type Offer } from "../memo/plan";
+import { nextActions, toChecklist, type Offer } from "../memo/plan";
 import type { Memo } from "../model";
 
 const ICONS = { alarm: Bell, slot: CalendarClock, list: ListChecks };
@@ -37,10 +38,21 @@ export function useOffers(desk: Desk) {
       await addSlot(o.day, { start: o.start, end: o.end, title: titleOf(m.md), memo: m.id });
       return say("시간표에 넣었어요");
     }
-    await desk.rewrite(m, (await convert()).blocks(o.md), o.md).catch((e) => say(String(e)));
+    // 제안한 뒤에 글을 더 썼을 수 있다. 그때의 글이 아니라 지금 글을 바꾼다(#27).
+    const { blocks } = await convert();
+    const now = desk.now(m.id);
+    const md = now && toChecklist(now.md);
+    if (!md) return say(CHANGED);
+    await desk.rewrite(now, blocks(md), md).catch((e) => say(String(e)));
   }
-  const shown = !!offer?.items.length && !desk.past && !desk.day?.memos.find((m) => m.id === offer.id)?.editLock;
-  return { items: shown ? offer.items : [], take, close: () => suggest(undefined) };
+  const memo = offer && desk.day?.memos.find((m) => m.id === offer.id);
+  const shown = !!memo && !desk.past && !memo.editLock;
+  return {
+    // 다시 써서 목록이 아니게 된 글에는 체크리스트 제안을 보이지 않는다.
+    items: shown ? offer.items.filter((o) => o.kind !== "list" || toChecklist(memo.md)) : [],
+    take,
+    close: () => suggest(undefined),
+  };
 }
 
 export function Offers({ items, take, close }: ReturnType<typeof useOffers>) {

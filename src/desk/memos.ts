@@ -11,7 +11,7 @@ import { LOCKED, type Desk, type Patch } from "./desk";
 /** 화면에 그려진 메모 높이. 내용에 맞춘 메모는 저장된 높이가 없다. */
 const drawnHeights = () =>
   new Map(Array.from(document.querySelectorAll<HTMLElement>("article[data-id]"), (n) => [n.dataset.id, n.offsetHeight]));
-let nudging: { ids: string; at: number; now: Patch[] } | undefined;
+let nudging: { ids: string; at: number; turn: number; now: Patch[] } | undefined;
 
 export type Memos = ReturnType<typeof memoActions>;
 /** 메모를 만들고, 지우고, 옮기는 일. 바꾼 것은 모두 되돌리기에 적는다. */
@@ -149,21 +149,22 @@ export function memoActions(desk: Desk) {
     const next = spots(ms, "grid");
     if (next.length) await patch(next);
   }
-  /** 방향키로 조금 옮긴다. 이어서 누른 것은 되돌리기 하나로 친다. */
+  /** 방향키로 조금 옮긴다. 이어서 누른 것은 되돌리기 하나로 친다. 그 사이 되돌리거나 다른 일을 했으면 새로 센다(#29). */
   async function nudge(dx: number, dy: number) {
     const ms = chosen().filter((m) => !m.torn);
     if (!ms.length) return;
     const ids = ms.map((m) => m.id).join();
     const now = ms.map((m) => ({ id: m.id, x: m.x + dx, y: m.y + dy }));
     await patch(now);
-    if (nudging?.ids === ids && performance.now() - nudging.at < 800) {
+    if (nudging?.ids === ids && nudging.turn === history.turn() && performance.now() - nudging.at < 800) {
       nudging.at = performance.now();
       nudging.now = now;
       return;
     }
     const old = ms.map(({ id, x, y }) => ({ id, x, y }));
-    const n = (nudging = { ids, at: performance.now(), now });
+    const n = (nudging = { ids, at: performance.now(), turn: 0, now });
     history.record(() => patch(n.now), () => patch(old));
+    n.turn = history.turn();
   }
   function paint(color: (typeof colors)[number]) {
     const old = chosen().map((m) => ({ id: m.id, color: m.color }));

@@ -176,7 +176,7 @@ export function Board() {
       )}
       {splitting && !past && <SplitPanel id={splitting} close={() => splitFor(undefined)} {...aiPanel} />}
       <Offers {...offers} />
-      <Archive data={cal} day={day} go={desk.go} open={side} toggle={() => expand(!side)} hits={find.all && find.query ? find.hits : undefined} />
+      <Archive data={cal} day={day} visit={desk.visit} go={desk.go} open={side} toggle={() => expand(!side)} hits={find.all && find.query ? find.hits : undefined} />
       <SettingsPanel
         panel={settings}
         prefs={prefs}

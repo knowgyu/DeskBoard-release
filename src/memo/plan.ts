@@ -9,7 +9,7 @@ type Found = When & { from: number; to: number; end?: number };
 export type Offer =
   | { kind: "alarm"; key: string; label: string; at: Date }
   | { kind: "slot"; key: string; label: string; day: string; start: string; end: string }
-  | { kind: "list"; key: string; label: string; md: string };
+  | { kind: "list"; key: string; label: string };
 
 const WEEK = "일월화수목금토";
 const hh = (n: number) =>
@@ -169,7 +169,6 @@ export function nextActions(
         label: `${todayLabel ? "" : dayLabel(c.f.day).replace(/\(.\)/, "") + " "}시간표 ${hh(start)}–${hh(end)}`,
       });
   }
-  const list = toChecklist(md);
-  if (list && !o.asked.includes("list")) out.push({ kind: "list", key: "list", label: "체크리스트로", md: list });
+  if (!o.asked.includes("list") && toChecklist(md)) out.push({ kind: "list", key: "list", label: "체크리스트로" });
   return out;
 }

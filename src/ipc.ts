@@ -151,6 +151,8 @@ export const api = {
   isIdle: () => invoke<boolean>("is_idle"),
   awake: () => invoke("awake"),
   calendar: () => invoke<Calendar>("calendar"),
+  /** 달력의 하루만. 판이 없는 날이면 null. */
+  calendarDay: (day: string) => invoke<Calendar["days"][number] | null>("calendar_day", { day }),
   search: (query: string) => invoke<Hit[]>("search_all", { query }),
   archive: (op: string, day = "", id?: string) =>
     invoke<void>("archive_action", { op, day, id }),

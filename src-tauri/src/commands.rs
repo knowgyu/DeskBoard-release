@@ -280,6 +280,10 @@ pub async fn calendar(db: Db<'_>) -> Result<V> {
     Ok(db.lock().map_err(|_| ERR)?.calendar())
 }
 #[tauri::command]
+pub async fn calendar_day(db: Db<'_>, day: String) -> Result<Option<V>> {
+    Ok(db.lock().map_err(|_| ERR)?.calendar_day(&day, true))
+}
+#[tauri::command]
 pub async fn search_all(app: tauri::AppHandle, query: String) -> Result<Vec<V>> {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;

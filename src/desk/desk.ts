@@ -5,6 +5,7 @@ import type { Day, Layout, Memo, Point } from "../model";
 import { load } from "./load";
 import { duration, sweep } from "./motion";
 import { keeper } from "../memo/keep";
+import { createRewrite } from "./rewrite";
 import { createHistory } from "./undo";
 import { createViews, sameView } from "./views";
 
@@ -84,16 +85,12 @@ export function useDesk() {
     const text = { blocks, md, md_changed, edited, kind, url, file, locked, lockedBy };
     set((d) => d && { ...d, memos: d.memos.map((o) => (o.id === id ? { ...o, ...text } : o)) });
   }
-  /** 메모 글을 통째로 바꾸고 되돌리기에 적는다. */
-  async function rewrite(m: Memo, blocks: Memo["blocks"], md: string) {
-    const write = async (b: Memo["blocks"], text: string) => changed(await keeper.save(find(m.id)!, b, text));
-    const before = { blocks: m.blocks, md: m.md };
-    changed(await keeper.save(m, blocks, md));
-    history.record(
-      () => write(blocks, md),
-      () => write(before.blocks, before.md),
-    );
-  }
+  /** 지금 메모. 아직 저장하지 못한 글이 있으면 그 글이 들어 있다. */
+  const now = (id: string) => {
+    const m = find(id);
+    return m && { ...m, ...keeper.unsaved(id) };
+  };
+  const rewrite = createRewrite({ now, save: async (m, blocks, md) => changed(await keeper.save(m, blocks, md)), history });
 
   // ---------- 보기 ----------
   const v = day?.view ?? { x: 0, y: 0, zoom: 1 };
@@ -160,11 +157,18 @@ export function useDesk() {
     else views.seen(d.day, d.view);
     return d;
   }
+  /** 날을 고르거나 고른 날에 닿을 때마다 하나씩 는다. 기다리는 사이 달라졌으면 그 답은 버린다(#31). */
+  const trip = useRef(0);
+  /** 날을 골라 연 횟수. 달력은 이때마다 연 판의 달로 돌아온다(#30). */
+  const [visit, arrive] = useState(0);
   async function go(date?: string, id?: string) {
     // 되돌리기 기록은 그대로 둔다: 메모를 지우고 지난 판을 보고 와도 Ctrl+Z로 되살린다.
     edit(undefined);
     select([]);
+    const mine = ++trip.current;
     const d = await fetch(date);
+    if (trip.current !== mine) return;
+    trip.current++;
     const m = d.memos.find((m) => m.id === id);
     if (m) {
       reveal(d, m);
@@ -173,6 +177,7 @@ export function useDesk() {
       raise({ id: m.id });
     }
     set(d);
+    arrive((n) => n + 1);
   }
   /** 켜 둔 채 날이 바뀌었다. 오늘 판을 보고 있었으면 보관되는 메모를 달력 쪽으로 보낸 뒤 새 판을 그린다. */
   async function rollover() {
@@ -188,8 +193,34 @@ export function useDesk() {
       roll(undefined);
     }
   }
-  const refresh = async () => set(await fetch());
-  const calendar = async () => setCal(await api.calendar());
+  /** 오늘 판을 다시 읽는다. 그 사이 다른 날로 갔으면 그 날을 그대로 둔다. */
+  async function refresh() {
+    const was = trip.current;
+    const d = await fetch();
+    if (trip.current === was) set(d);
+  }
+  /** 달력을 읽는 일은 차례로 한다. 먼저 읽은 옛 제목이 나중에 와서 새 제목을 덮지 않는다. */
+  const reading = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = (read: () => Promise<void>) => {
+    const done = reading.current.then(read);
+    reading.current = done.catch(() => {});
+    return done;
+  };
+  const calendar = () => inTurn(async () => setCal(await api.calendar()));
+  /** 글을 저장하면 달력의 오늘 제목만 다시 읽는다. 이어진 저장은 마지막에 한 번(#32). */
+  const retitling = useRef<number>();
+  function retitle() {
+    clearTimeout(retitling.current);
+    retitling.current = window.setTimeout(() => {
+      const today = latest.current?.today;
+      if (!today) return;
+      void inTurn(async () => {
+        const e = await api.calendarDay(today);
+        const plain = JSON.stringify(e);
+        setCal((c) => (!e || c.days.every((o) => o.day !== today || JSON.stringify(o) === plain) ? c : { ...c, days: c.days.map((o) => (o.day === today ? e : o)) }));
+      }).catch(() => {});
+    }, 300);
+  }
   async function reload() {
     await refresh();
     await calendar();
@@ -215,6 +246,7 @@ export function useDesk() {
     void api.unsaved().then(keeper.restore).catch(() => {}).then(refresh);
     const events = [
       api.on<Memo>("memo_changed", (saved) => {
+        retitle();
         // 체크를 이어 누르면 앞의 저장이 끝났다는 소식이 뒤늦게 온다. 아직 저장하지 못한 더 새 글을 덮지 않는다.
         const m = { ...saved, ...keeper.unsaved(saved.id) };
         set((d) => (d && d.day === d.today ? { ...d, memos: d.memos.map((o) => (o.id === m.id ? m : o)) } : d));
@@ -254,8 +286,8 @@ export function useDesk() {
   return {
     prefs, setPrefs, day, set, past, latest, cal, calendar, history, mouse, written, rolling, touched, markTouched,
     selected, select, raised, raise, editing, edit, said, say,
-    writable, guard, find, add, drop, show, patch, changed, rewrite,
+    writable, guard, find, now, add, drop, show, patch, changed, rewrite,
     v, z, point, view, settle: views.flush, zoom, clear, middle, reveal, focus, glow,
-    go, refresh, reload,
+    go, visit, refresh, reload,
   };
 }

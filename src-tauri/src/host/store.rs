@@ -211,7 +211,9 @@ impl Store {
         let stored = if path.exists() { Some(read(path)?) } else { None };
         let mut board = stored.clone().unwrap_or_else(|| json!({"v":1,"day":day,"view":{"x":0,"y":0,"zoom":1},"memos":[]}));
         // 넘기다 만 판이라는 표시(archive.rs의 roll). 이제 이 판을 쓴다.
-        board.as_object_mut().ok_or(ERR)?.remove("rolling");
+        for key in ["rolling", "base"] {
+            board.as_object_mut().ok_or(ERR)?.remove(key);
+        }
         for m in board["memos"].as_array_mut().ok_or(ERR)? {
             if m["locked"] == true && m["lockedBy"] != "auto" {
                 m["lockedBy"] = json!("user");

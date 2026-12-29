@@ -7,6 +7,7 @@ use serde_json::{json, Value as V};
 use std::{fs, io, path::Path};
 use zip::ZipArchive;
 
+const BROKEN: &str = "새 날의 보드를 읽을 수 없어요";
 fn unpack(path: &Path, stage: &Path) -> io::Result<()> {
     let mut z = ZipArchive::new(fs::File::open(path)?)?;
     for i in 0..z.len() {
@@ -77,19 +78,24 @@ impl Store {
             .dates()
             .iter()
             .enumerate()
-            .filter_map(|(i, d)| {
-                let b = read(self.dir(d).join("board.json")).ok()?;
-                let slots = read(self.dir(d).join("timetable.json")).unwrap_or_default();
-                let memos = b["memos"].as_array()?;
-                let titles: Vec<String> = if i < 60 {
-                    memos.iter().filter_map(|m| self.title(m)).take(3).collect()
-                } else {
-                    vec![]
-                };
-                Some(json!({"day":d,"count":memos.len(),"slots":slots["blocks"].as_array().map_or(0,Vec::len),"titles":titles}))
-            })
+            .filter_map(|(i, d)| self.calendar_day(d, i < 60))
             .collect();
         json!({"days":entries,"backups":self.backups(),"undo":self.undo_info().is_ok()})
+    }
+    /// 달력의 하루. 글을 저장한 뒤에는 모든 날 대신 오늘 하루만 다시 읽는다(#32).
+    pub fn calendar_day(&self, d: &str, titled: bool) -> Option<V> {
+        if !valid_day(d) {
+            return None;
+        }
+        let b = read(self.dir(d).join("board.json")).ok()?;
+        let slots = read(self.dir(d).join("timetable.json")).unwrap_or_default();
+        let memos = b["memos"].as_array()?;
+        let titles: Vec<String> = if titled {
+            memos.iter().filter_map(|m| self.title(m)).take(3).collect()
+        } else {
+            vec![]
+        };
+        Some(json!({"day":d,"count":memos.len(),"slots":slots["blocks"].as_array().map_or(0,Vec::len),"titles":titles}))
     }
     pub fn roll(&mut self, next: &str, start: i64) -> Result<()> {
         if !valid_day(next) || next <= self.day.as_str() {
@@ -123,18 +129,26 @@ impl Store {
             .unwrap_or_default();
         let mut board = json!({"v":1,"day":next,"view":self.board["view"],"memos":kept,"groups":groups});
         let dest = self.dir(next).join("board.json");
+        // 넘기기 전부터 있던 새 날의 판. 사용자가 쓴 판일 수 있으니 그대로 두고 빠진 메모만 더한다.
+        let mut base = V::Null;
         if dest.exists() {
-            let there = read(&dest)?;
-            // 지난번에 상태를 쓰지 못해 넘기다 만 판이면 아무도 쓰지 않은 것이라 새로 만든다.
-            // 표시가 없으면 사용자가 쓴 판일 수 있다. 그대로 두고 빠진 메모만 더한다.
-            if there["rolling"] != self.day.as_str() {
-                board = self.join(there, &board)?;
+            let mut there = read(&dest)?;
+            let old = there.as_object_mut().ok_or(BROKEN)?;
+            let ours = old.remove("rolling").is_some_and(|d| d == self.day.as_str());
+            base = match old.remove("base") {
+                // 지난번에 상태를 쓰지 못해 넘기다 만 판이다. 그때 적어 둔 원래 판(없었으면 null)에서 다시 한다.
+                Some(first) if ours => first,
+                _ => there,
+            };
+            if !base.is_null() {
+                board = self.join(base.clone(), &board)?;
             }
         }
         let on = |id: &V| board["memos"].as_array().is_some_and(|a| a.iter().any(|m| m["id"] == *id));
         let moved = self.items().iter().zip(&docs).filter(|(m, doc)| !on(&m["id"]) && !blank(doc)).count();
         let mut draft = board.clone();
         draft["rolling"] = json!(self.day);
+        draft["base"] = base;
         write(&dest, &draft)?;
         write(
             &self.root.join(".deskboard/state.json"),
@@ -148,8 +162,7 @@ impl Store {
     }
     /// 이미 있는 판에 넘어온 메모와 그룹을 더한다. 양쪽에 다 있으면 이미 있는 판의 것을 쓴다.
     fn join(&self, mut there: V, new: &V) -> Result<V> {
-        there.as_object_mut().ok_or("새 날의 보드를 읽을 수 없어요")?.remove("rolling");
-        let memos = there["memos"].as_array_mut().ok_or("새 날의 보드를 읽을 수 없어요")?;
+        let memos = there["memos"].as_array_mut().ok_or(BROKEN)?;
         // 넘기다 만 뒤에 어제 판에서 지운 메모는 되살리지 않는다.
         memos.retain(|m| {
             m["carried"] != true || !m["id"].as_str().is_some_and(|id| self.item(id).is_err() && self.root.join("trash").join(format!("{id}.json")).is_file())
@@ -353,6 +366,75 @@ mod tests {
         assert_eq!((&s.board["view"]["x"], &s.items()[1]["x"]), (&json!(8), &json!(9)));
         assert_eq!(read(&state).unwrap()["moved"], 0);
         assert_eq!(read(s.dir(&day).join("board.json")).unwrap()["memos"].as_array().unwrap().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn FR20_retrying_a_rollover_keeps_the_board_that_was_already_there() {
+        // 이미 있던 새 날의 판 유무 × 상태를 못 쓴 횟수 × 바로 다시·껐다 켜서 다시.
+        for (there, fails, restart) in [true, false].into_iter().flat_map(|t| (0..3).flat_map(move |f| [false, true].map(|r| (t, f, r)))) {
+            let case = format!("there {there}, fails {fails}, restart {restart}");
+            let dir = std::env::temp_dir().join(Ulid::new().to_string());
+            let mut s = Store::open(dir.clone()).unwrap();
+            let day = s.day.clone();
+            let mut make = |t: &str| s.create(json!({"x":1,"y":2}), "text", json!(t)).unwrap()["id"].as_str().unwrap().to_owned();
+            let (pin, both, dead) = (make("고정"), make("양쪽"), make("나중에 지움"));
+            s.patch([&pin, &both, &dead].iter().map(|id| json!({"id":id,"pinned":true})).collect()).unwrap();
+            s.set_view(&day, json!({"x":1,"y":0,"zoom":1})).unwrap();
+            let next = (day.parse::<chrono::NaiveDate>().unwrap() + chrono::Duration::days(1)).to_string();
+            let board = s.dir(&next).join("board.json");
+            let groups = json!([{"id":"g_mine","title":"새 날 묶음","color":"blue"}]);
+            if there {
+                let mine = json!({"id":"m_mine","home":next,"x":5,"y":5,"w":240,"carried":false,"pinned":false,"group":"g_mine"});
+                let mut old = s.item(&both).unwrap().clone();
+                old["carried"] = json!(true);
+                old["x"] = json!(9);
+                write(&board, &json!({"v":1,"day":next,"view":{"x":8,"y":8,"zoom":1},"memos":[mine, old],"groups":groups})).unwrap();
+            }
+            let state = dir.join(".deskboard/state.json");
+            let lock = |on: bool| {
+                let mut p = state.metadata().unwrap().permissions();
+                p.set_readonly(on);
+                fs::set_permissions(&state, p).unwrap();
+            };
+            for _ in 0..fails {
+                lock(true);
+                assert!(s.roll(&next, i64::MAX).is_err(), "{case}");
+                lock(false);
+                if restart {
+                    s = Store::open(dir.clone()).unwrap();
+                }
+                assert_eq!(s.day, day, "{case}");
+            }
+            // 넘기지 못한 뒤 어제 판에서 지우고 옮긴 것이 그대로 간다.
+            s.trash(&[&dead], false).unwrap();
+            s.patch(vec![json!({"id":pin,"x":77})]).unwrap();
+            s.roll(&next, i64::MAX).unwrap();
+            for s in [s, Store::open(dir.clone()).unwrap()] {
+                let at = |id: &str| s.item(id).ok().and_then(|m| m["x"].as_f64());
+                assert_eq!((s.day.as_str(), s.items().len()), (next.as_str(), if there { 3 } else { 2 }), "{case}");
+                assert_eq!((at(&pin), at(&both)), (Some(77.), Some(if there { 9. } else { 1. })), "{case}");
+                assert_eq!(s.board["view"]["x"], if there { 8 } else { 1 }, "{case}");
+                if there {
+                    assert_eq!((at("m_mine"), &s.board["groups"]), (Some(5.), &groups), "{case}");
+                }
+                assert!(s.board.get("rolling").is_none() && s.board.get("base").is_none(), "{case}");
+            }
+            assert!(read(&board).unwrap().get("base").is_none(), "{case}");
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn FR24_one_day_of_the_calendar_shows_the_latest_first_lines() {
+        let dir = std::env::temp_dir().join(Ulid::new().to_string());
+        let mut s = Store::open(dir.clone()).unwrap();
+        let mut make = |t: &str| s.create(json!({"x":0,"y":0}), "text", json!(t)).unwrap()["id"].as_str().unwrap().to_owned();
+        let ids = [make(""), make("- [ ] 둘"), make("셋"), make("넷")];
+        let titles = |s: &Store| s.calendar_day(&s.day, true).unwrap()["titles"].clone();
+        assert_eq!(titles(&s), json!(["둘", "셋", "넷"]));
+        s.save(&ids[0], json!([]), "처음 쓴 줄\n다음 줄", "").unwrap();
+        assert_eq!(titles(&s), json!(["처음 쓴 줄", "둘", "셋"]));
+        assert_eq!(s.calendar()["days"][0], s.calendar_day(&s.day, true).unwrap());
+        assert!(s.calendar_day("../x", true).is_none() && s.calendar_day("2001-01-01", true).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

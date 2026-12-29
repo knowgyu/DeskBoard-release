@@ -46,6 +46,7 @@ fn main() {
             image,
             load_day,
             calendar,
+            calendar_day,
             host::alarm::timetable,
             host::notices::notices,
             host::alarm::awake,

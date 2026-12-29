@@ -69,7 +69,7 @@ test("FR70_checklist_from_bullets_and_lines", () => {
   expect(toChecklist("회의 메모\n오늘은 결론이 났다.\n일정은 다음 주다.\n담당은 미정이다.")).toBeNull();
   expect(toChecklist("```\na\nb\nc\n```")).toBeNull();
   const o = nextActions("- 하나\n- 둘", { today, now: at("2026-12-17T10:00:00"), asked: [], open: [7, 19] });
-  expect(o).toEqual([{ kind: "list", key: "list", label: "체크리스트로", md: "* [ ] 하나\n* [ ] 둘" }]);
+  expect(o).toEqual([{ kind: "list", key: "list", label: "체크리스트로" }]);
   expect(nextActions("- 하나\n- 둘", { today, now: at("2026-12-17T10:00:00"), asked: ["list"], open: [7, 19] })).toEqual([]);
 });
 

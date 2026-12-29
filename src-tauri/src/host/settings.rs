@@ -27,20 +27,34 @@ pub fn root(app: &AppHandle, default: PathBuf) -> Result<PathBuf> {
     Ok(target)
 }
 pub fn current(s: &Store) -> V {
+    shown(&s.root, &saved(&s.root))
+}
+/// 기본값에 저장된 값을 얹는다.
+fn filled(file: &V) -> V {
     let mut v = json!({"boundary":240,"idle":5,"start":7,"end":19,"startup":true,"theme":"system","drag":"pan","hints":true,"morning":true,"dock":true,"autoUpdate":true,"aiBlock":[]});
-    if let Ok(saved) = read(s.root.join("settings.json")) {
-        for k in KEYS {
-            if !saved[k].is_null() {
-                v[k] = saved[k].clone()
-            }
+    for k in KEYS {
+        if !file[k].is_null() {
+            v[k] = file[k].clone()
         }
     }
-    // 화면이 "규칙 없음"과 "규칙을 못 읽음"을 구분한다. 못 읽었으면 AI로 보내는 일이 모두 멈춰 있다.
-    if words(&s.root).is_err() {
+    if !v["aiBlock"].is_array() {
         v["aiBlock"] = json!([]);
+    }
+    v
+}
+/// 화면에 줄 설정. 값과 "못 읽음"을 한 번 읽은 같은 결과로 정한다.
+fn shown(root: &Path, file: &Result<Option<V>>) -> V {
+    let mut v = filled(file.as_ref().ok().and_then(Option::as_ref).unwrap_or(&V::Null));
+    // 화면이 "규칙 없음"과 "규칙을 못 읽음"을 구분한다. 못 읽었으면 AI로 보내는 일이 모두 멈춰 있다.
+    let lost = match file {
+        Ok(None) => false,
+        Ok(Some(f)) => words_in(f).is_err(),
+        Err(_) => true,
+    };
+    if lost {
         v["aiBlockLost"] = json!(true);
     }
-    v["root"] = json!(s.root);
+    v["root"] = json!(root);
     v
 }
 pub const RULES: &str = "AI 제외 글자를 읽을 수 없어 AI에 보내지 않았어요 · 설정의 AI 연결을 확인해 주세요";
@@ -73,21 +87,23 @@ fn words_in(v: &V) -> Result<Vec<String>> {
         .filter(|w| w.chars().count() >= 2)
         .collect())
 }
-/// 바뀐 항목을 저장한다. 못 읽은 설정을 기본값으로 덮어 제외 글자를 잃지 않게 한다.
-fn store(root: &Path, before: &V, patch: &V) -> Result<V> {
-    let broken = match saved(root)? {
-        None => false,
-        Some(v) => {
-            // 깨진 파일은 옆에 남겨 두고 새로 쓴다. 글자는 손으로 옮겨 적을 수 있다.
-            if v.is_null() {
-                let file = root.join("settings.json");
-                fs::copy(&file, root.join(format!("settings.broken-{}.json", ulid::Ulid::new()))).map_err(|_| ERR)?;
-            }
-            words_in(&v).is_err()
-        }
-    };
+/// 바뀐 항목을 저장한다. 파일은 한 번만 읽고 그 내용 위에 얹는다(#26). 못 읽으면 아무것도 바꾸지 않는다.
+/// 읽기와 확인을 따로 하면 그 사이 잠겼다 풀린 파일을 기본값으로 덮어 제외 글자를 잃는다.
+/// register: 자동 실행이 바뀔 때 Windows에 등록하는 일.
+fn change(root: &Path, patch: &V, register: impl FnOnce(bool) -> Result<()>) -> Result<V> {
+    let file = saved(root)?;
+    let before = filled(file.as_ref().unwrap_or(&V::Null));
     let mut v = merge(before.clone(), patch)?;
-    if broken && patch["aiBlock"].is_null() {
+    let on = v["startup"].as_bool().ok_or(ERR)?;
+    if before["startup"] != on {
+        register(on)?
+    }
+    // 깨진 파일은 옆에 남겨 두고 새로 쓴다. 글자는 손으로 옮겨 적을 수 있다.
+    if file == Some(V::Null) {
+        let file = root.join("settings.json");
+        fs::copy(&file, root.join(format!("settings.broken-{}.json", ulid::Ulid::new()))).map_err(|_| ERR)?;
+    }
+    if patch["aiBlock"].is_null() && file.is_some_and(|f| words_in(&f).is_err()) {
         // 다른 설정만 바꿨다. 글자를 다시 정할 때까지 "못 읽음"으로 둔다.
         v["aiBlock"] = json!(false);
     }
@@ -148,7 +164,9 @@ fn merge(mut v: V, patch: &V) -> Result<V> {
     Ok(v)
 }
 pub fn sync_preferences(app: &AppHandle, s: &Store) {
-    let values = current(s);
+    publish(app, current(s))
+}
+fn publish(app: &AppHandle, values: V) {
     super::update::enable(app, values["autoUpdate"] == true);
     if app.state::<Probe>().0.is_none() || std::env::var_os("DESK_TEST_CURSOR").is_some() {
         super::dock::enable(app, values["dock"] == true);
@@ -161,15 +179,11 @@ pub fn sync_preferences(app: &AppHandle, s: &Store) {
 pub fn preferences(app: AppHandle, db: crate::commands::Db, value: Option<V>) -> Result<V> {
     let s = db.lock().map_err(|_| ERR)?;
     if let Some(patch) = value {
-        // 읽지 못하는 동안의 before는 기본값이다. 자동 실행 등록까지 바꾸기 전에 멈춘다.
-        saved(&s.root)?;
-        let before = current(&s);
-        let on = merge(before.clone(), &patch)?["startup"].as_bool().ok_or(ERR)?;
-        if app.state::<Probe>().0.is_none() && before["startup"] != on {
-            startup(on)?
-        }
-        store(&s.root, &before, &patch)?;
-        sync_preferences(&app, &s);
+        let file = change(&s.root, &patch, |on| if app.state::<Probe>().0.is_none() { startup(on) } else { Ok(()) })?;
+        // 방금 쓴 값을 그대로 알린다. 다시 읽다가 잠겨 기본값을 알리지 않게 한다.
+        let values = shown(&s.root, &Ok(Some(file)));
+        publish(&app, values.clone());
+        return Ok(values);
     }
     Ok(current(&s))
 }
@@ -308,6 +322,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
         let s = Store::open(root.clone()).unwrap();
+        let none = |_: bool| Ok(());
         let file = root.join("settings.json");
         // 처음 설치, 비워 둔 목록, 목록이 생기기 전의 설정은 규칙이 없는 것이다.
         assert_eq!(words(&root), Ok(vec![]));
@@ -321,26 +336,77 @@ mod tests {
         let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
         assert_eq!(words(&root), Err(RULES.into()));
         assert_eq!(current(&s)["aiBlockLost"], true);
-        assert!(store(&root, &current(&s), &json!({"idle":0})).is_err());
+        assert!(change(&root, &json!({"idle":0}), none).is_err());
         drop(held);
         assert_eq!(words(&root), Ok(vec!["bluebird".into()]));
         assert!(current(&s).get("aiBlockLost").is_none());
         // 깨진 파일: 다른 설정은 바꿀 수 있지만 글자를 다시 정할 때까지 막혀 있다. 원래 파일은 남는다.
         fs::write(&file, r#"{"aiBlock":["bluebird""#).unwrap();
         assert!(words(&root).is_err());
-        store(&root, &current(&s), &json!({"idle":0})).unwrap();
+        change(&root, &json!({"idle":0}), none).unwrap();
         assert_eq!(current(&s)["idle"], 0);
         assert!(words(&root).is_err());
-        store(&root, &current(&s), &json!({"theme":"dark"})).unwrap();
+        change(&root, &json!({"theme":"dark"}), none).unwrap();
         assert!(words(&root).is_err());
         let kept = fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("settings.broken-")).count();
         assert_eq!(kept, 1);
-        store(&root, &current(&s), &json!({"aiBlock":["bluebird"]})).unwrap();
+        change(&root, &json!({"aiBlock":["bluebird"]}), none).unwrap();
         assert_eq!(words(&root), Ok(vec!["bluebird".into()]));
         full["idle"] = json!(0);
         full["theme"] = json!("dark");
         assert_eq!(current(&s)["idle"], full["idle"]);
         assert!(current(&s).get("aiBlockLost").is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn FR64_saving_one_setting_while_the_file_is_held_keeps_the_others() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let mut s = Store::open(root.clone()).unwrap();
+        let file = root.join("settings.json");
+        let none = |_: bool| Ok(());
+        // 처음 설치: 파일이 없으면 기본값에서 시작한다.
+        assert_eq!(change(&root, &json!({"hints":true}), none).unwrap()["idle"], 5);
+        let mut want = json!({"boundary":300,"idle":13,"start":8,"end":20,"startup":true,"theme":"dark","drag":"select","hints":true,"morning":false,"dock":false,"autoUpdate":false,"aiBlock":["bluebird"]});
+        write(&file, &want).unwrap();
+        let hold = || fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let release = |f: fs::File, ms| {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                drop(f)
+            })
+        };
+        for ms in [50, 100] {
+            // 잠깐 잡힌 동안 읽어도 기본값으로 보지 않는다.
+            let t = release(hold(), ms);
+            let seen = current(&s);
+            t.join().unwrap();
+            assert_eq!((&seen["idle"], &seen["aiBlock"], seen.get("aiBlockLost")), (&json!(13), &want["aiBlock"], None), "{ms}ms");
+            // 저장하기 전부터, 또는 읽은 뒤 쓰기 직전부터 잠깐 잡혔다 풀리면 바꾼 것만 바뀐다.
+            want["hints"] = json!(ms == 100);
+            let t = release(hold(), ms);
+            change(&root, &json!({"hints":want["hints"]}), none).unwrap();
+            t.join().unwrap();
+            assert_eq!(read(&file).unwrap(), want, "{ms}ms before");
+            want["startup"] = json!(ms == 100);
+            let mut t = None;
+            change(&root, &json!({"startup":want["startup"]}), |_| Ok(t = Some(release(hold(), ms)))).unwrap();
+            t.unwrap().join().unwrap();
+            assert_eq!(read(&file).unwrap(), want, "{ms}ms between");
+        }
+        // 계속 잡혀 있으면 저장하지 못했다고 알리고 파일은 그대로다. 그동안은 제외 글자를 못 읽었다고 한다.
+        let held = hold();
+        assert!(change(&root, &json!({"hints":false}), none).is_err());
+        assert_eq!(current(&s)["aiBlockLost"], true);
+        drop(held);
+        let mut held = None;
+        assert!(change(&root, &json!({"startup":false}), |_| Ok(held = Some(hold()))).is_err());
+        assert!(held.take().is_some());
+        assert_eq!(read(&file).unwrap(), want);
+        // 제외 글자가 살아 있어 그 글자가 든 메모와 질문은 보내지 않는다.
+        let m = s.create(json!({"x":0,"y":0}), "text", json!("bluebird 일정")).unwrap();
+        assert_eq!(s.for_ai(&m).unwrap()["locked"], true);
+        assert!(s.secret("bluebird 언제", b"question").unwrap());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
