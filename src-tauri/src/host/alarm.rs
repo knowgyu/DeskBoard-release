@@ -6,9 +6,10 @@ use crate::core::{
 };
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value as V};
+use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicBool, AtomicI64, Ordering},
-    Mutex,
+    LazyLock, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager};
 static IDLE: AtomicBool = AtomicBool::new(false);
@@ -164,14 +165,34 @@ fn toast(app: AppHandle, event: V, title: &str) -> windows::core::Result<()> {
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("com.knowgyu.deskboard"))?
         .Show(&toast)
 }
-pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i64> {
-    let now = Local::now().timestamp();
-    let seen = SEEN.swap(now, Ordering::Relaxed);
-    let mut late = false;
+/// 울렸지만 파일이 막혀 아직 적지 못한 것. 다음에 적고, 그때 다시 울리지 않는다.
+#[derive(Default)]
+struct Unsaved {
+    /// 판(board.json)에 적을 것이 남았다. 무엇인지는 메모리의 판이 안다.
+    board: bool,
+    /// 시간표에 적지 못한 일정: 날, id, 울린 시각.
+    slots: HashSet<(String, String, i64)>,
+    /// 시간표를 읽지 못했다.
+    unread: bool,
+}
+/// 지금 할 일. 파일이 막혀도 울릴 것은 여기에 들어 있다.
+#[derive(Default)]
+struct Due {
+    alerts: Vec<V>,
+    /// 울렸거나 놓친 메모가 있다.
+    memos: bool,
+    /// 시간표 파일을 바꿨다.
+    slots: bool,
+    late: bool,
+    /// 시간표를 읽거나 쓰지 못했다. 놓친 일정을 다음에 다시 찾도록 시계를 본 때를 옮기지 않는다.
+    blocked: bool,
+    next: i64,
+}
+static UNSAVED: LazyLock<Mutex<Unsaved>> = LazyLock::new(Default::default);
+fn due(s: &mut Store, left: &mut Unsaved, now: i64, seen: i64, resume: bool, edge: i64) -> Result<Due> {
+    let mut d = Due::default();
     let mut notes = vec![];
     let mut schedules = vec![];
-    let mut alerts = vec![];
-    let mut dirty = false;
     for m in s.board["memos"].as_array_mut().ok_or(ERR)? {
         if m["alarm"]["fired"] != false {
             continue;
@@ -188,20 +209,18 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
             continue;
         }
         m["alarm"]["fired"] = json!(true);
-        dirty = true;
+        d.memos = true;
         if rings(at, now, resume) {
-            alerts.push(json!({"id":m["id"],"memo":m["id"]}))
+            d.alerts.push(json!({"id":m["id"],"memo":m["id"]}))
         } else {
             m["alarm"]["missed"] = json!(true);
-            late = true;
+            d.late = true;
         }
     }
-    if dirty {
-        s.commit()?;
-        for m in s.items().iter().filter(|m| m["alarm"]["fired"] == true) {
-            let _ = app.emit("memo_changed", s.memo(m)?);
-        }
+    if d.memos || left.board {
+        left.board = s.commit().is_err();
     }
+    let was_unread = std::mem::take(&mut left.unread);
     for day in [
         s.day.clone(),
         s.day
@@ -211,9 +230,13 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
             .ok_or(ERR)?
             .to_string(),
     ] {
-        let mut v = slots(s, &day)?;
-        let mut dirty = false;
-        for b in v["blocks"].as_array_mut().ok_or(ERR)? {
+        let Ok(mut v) = slots(s, &day) else {
+            left.unread = true;
+            d.blocked = true;
+            continue;
+        };
+        let (mut dirty, mut late, mut rung) = (false, false, vec![]);
+        for b in v["blocks"].as_array_mut().into_iter().flatten() {
             if b["alert"] != true || b["fired"] == true {
                 continue;
             }
@@ -229,8 +252,13 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
             }
             b["fired"] = json!(true);
             dirty = true;
+            let key = (day.clone(), b["id"].as_str().unwrap_or("").to_string(), at);
+            if left.slots.contains(&key) {
+                continue;
+            }
             if rings(at, now, resume) {
-                alerts.push(json!({"date":day,"id":b["id"],"memo":b["memo"],"title":b["title"]}))
+                d.alerts.push(json!({"date":day,"id":b["id"],"memo":b["memo"],"title":b["title"]}));
+                rung.push(key);
             } else if day == s.day
                 && b["end"].as_str().and_then(|t| stamp(&day, t)).is_some_and(|end| missed(at, end, seen, now))
             {
@@ -238,15 +266,47 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
                 late = true;
             }
         }
-        if dirty {
-            write(&s.dir(&day).join("timetable.json"), &v)?;
-            let _ = app.emit("slots_changed", ());
+        if !dirty {
+            continue;
+        }
+        if write(&s.dir(&day).join("timetable.json"), &v).is_ok() {
+            left.slots.retain(|k| k.0 != day);
+            d.slots = true;
+            d.late |= late;
+        } else {
+            left.slots.extend(rung);
+            d.blocked = true;
         }
     }
-    if late {
+    d.next = next(edge, &notes, &schedules);
+    // 잠깐 막힌 것이면 울릴 때(5초 안)를 놓치지 않게 한 번 바로 다시 본다. 그 뒤로는 30초마다 도는 시계에 맡긴다.
+    if left.unread && !was_unread {
+        d.next = d.next.min(now + 2);
+    }
+    Ok(d)
+}
+pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i64> {
+    let now = Local::now().timestamp();
+    let mut left = UNSAVED.lock().map_err(|_| ERR)?;
+    let d = due(s, &mut left, now, SEEN.load(Ordering::Relaxed), resume, edge)?;
+    drop(left);
+    if !d.blocked {
+        SEEN.store(now, Ordering::Relaxed);
+    }
+    if d.memos {
+        for m in s.items().iter().filter(|m| m["alarm"]["fired"] == true) {
+            if let Ok(full) = s.memo(m) {
+                let _ = app.emit("memo_changed", full);
+            }
+        }
+    }
+    if d.slots {
+        let _ = app.emit("slots_changed", ());
+    }
+    if d.late {
         let _ = app.emit("notices_changed", ());
     }
-    for e in alerts {
+    for e in d.alerts {
         let id = e["memo"].as_str().filter(|id| valid_id(id)).unwrap_or("");
         let doc = s.item(id).and_then(|m| s.memo(m)).unwrap_or_default();
         let title = doc["md"]
@@ -264,7 +324,7 @@ pub fn tick(app: &AppHandle, s: &mut Store, resume: bool, edge: i64) -> Result<i
             let _ = toast(app.clone(), e, &title);
         }
     }
-    Ok(next(edge, &notes, &schedules))
+    Ok(d.next)
 }
 #[test]
 #[allow(non_snake_case)]
@@ -274,4 +334,64 @@ fn FR39_private_toast() {
     assert!(hidden.contains("알림 1개"));
     let body = xml("<&", false);
     assert!(body.contains("&lt;&amp;") && body.contains("done") && body.contains("later"))
+}
+#[test]
+#[allow(non_snake_case)]
+fn FR37_FR38_blocked_files_still_ring_once() {
+    let hold = |f: &std::path::Path, on: bool| {
+        let mut p = std::fs::metadata(f).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(on);
+        std::fs::set_permissions(f, p).unwrap();
+    };
+    for blocked in ["none", "board.json", "timetable.json", "unreadable"] {
+        let root = std::env::temp_dir().join(ulid::Ulid::new().to_string());
+        let mut s = Store::open(root.clone()).unwrap();
+        let id = s.create(json!({"x":0,"y":0}), "text", json!("회의 준비")).unwrap()["id"].clone();
+        let (now, day) = (Local::now().timestamp(), s.day.clone());
+        s.board["memos"][0]["alarm"] = json!({"at":DateTime::from_timestamp(now, 0).unwrap().to_rfc3339(),"fired":false});
+        s.commit().unwrap();
+        let table = s.dir(&day).join("timetable.json");
+        let plan = json!({"v":1,"day":day,"blocks":[{"id":"s1","title":"회의","start":"00:00","end":"23:59","alert":true,"fired":false,"snooze":now}]});
+        write(&table, &plan).unwrap();
+        let file = s.dir(&day).join(blocked);
+        match blocked {
+            "none" => {}
+            "unreadable" => std::fs::write(&table, "{").unwrap(),
+            _ => hold(&file, true),
+        }
+        let mut left = Unsaved::default();
+        let ids = |d: &Due| d.alerts.iter().map(|a| a["id"].clone()).collect::<Vec<_>>();
+        let first = due(&mut s, &mut left, now, now - 60, false, now + 9999).unwrap();
+        if blocked == "unreadable" {
+            assert_eq!(ids(&first), vec![id.clone()], "읽지 못한 시간표가 메모 알림을 막지 않는다");
+            assert!(first.blocked && first.next == now + 2, "울릴 때를 놓치기 전에 다시 본다");
+            assert_eq!(due(&mut s, &mut left, now + 1, now - 60, false, now + 9999).unwrap().next, now + 9999, "계속 못 읽으면 서두르지 않는다");
+            write(&table, &plan).unwrap();
+            assert_eq!(ids(&due(&mut s, &mut left, now + 2, now - 60, false, now + 9999).unwrap()), ["s1"]);
+        } else {
+            assert_eq!(ids(&first), [id.clone(), json!("s1")], "{blocked}");
+            assert_eq!(first.blocked, blocked == "timetable.json");
+            assert!(ids(&due(&mut s, &mut left, now + 1, now - 60, false, now + 9999).unwrap()).is_empty(), "{blocked}: 두 번 울리지 않는다");
+        }
+        if file.exists() {
+            hold(&file, false);
+        }
+        let after = due(&mut s, &mut left, now + 30, now - 60, false, now + 9999).unwrap();
+        assert!(after.alerts.is_empty() && !after.late && !after.blocked, "{blocked}: 늦게 적어도 놓친 것이 아니다");
+        let saved = read(s.dir(&day).join("board.json")).unwrap();
+        let slot = read(table.clone()).unwrap()["blocks"][0].clone();
+        assert!(saved["memos"][0]["alarm"]["fired"] == true && saved["memos"][0]["alarm"]["missed"] != true, "{blocked}");
+        assert!(slot["fired"] == true && slot["missed"] != true, "{blocked}");
+        // 막힌 사이 때가 지난 일정은 풀린 뒤 놓친 것으로 남는다.
+        let late = json!({"v":1,"day":day,"blocks":[{"id":"s2","title":"회의","start":"00:00","end":"23:59","alert":true,"fired":false,"snooze":now + 40}]});
+        write(&table, &late).unwrap();
+        hold(&table, true);
+        let d = due(&mut s, &mut left, now + 60, now + 30, false, now + 9999).unwrap();
+        assert!(d.alerts.is_empty() && d.blocked && !d.late);
+        hold(&table, false);
+        assert!(due(&mut s, &mut left, now + 90, now + 30, false, now + 9999).unwrap().late, "{blocked}");
+        assert_eq!(read(table).unwrap()["blocks"][0]["missed"], true);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
