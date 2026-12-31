@@ -18,7 +18,6 @@ import {
   type AiConfig,
   type AiKind,
   type Part,
-  type Prefs,
   type Suggestions,
   type Tidy,
 } from "../ipc";

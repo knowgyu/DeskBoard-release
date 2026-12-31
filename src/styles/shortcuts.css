@@ -14,7 +14,7 @@
   width: min(880px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
   overflow: auto;
-  padding: var(--space-4) var(--space-5, 24px);
+  padding: var(--space-4) var(--space-6);
   box-shadow: var(--shadow-pop);
 }
 .shortcuts .head {
@@ -24,7 +24,7 @@
 .shortcuts .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: var(--space-4) var(--space-5, 24px);
+  gap: var(--space-4) var(--space-6);
 }
 .shortcuts h3 {
   margin: 0 0 var(--space-2);
