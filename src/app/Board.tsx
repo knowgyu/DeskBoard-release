@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Home, Keyboard, Minus, Plus, Sparkles } from "lucide-react";
-import { fit } from "../board/view";
+import { fit } from "../desk/fit";
 import { paste, takeBeside } from "../desk/clipboard";
 import { LOCKED, useDesk } from "../desk/desk";
 import { groupActions } from "../desk/groups";

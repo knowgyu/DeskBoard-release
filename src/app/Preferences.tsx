@@ -176,7 +176,7 @@ export function Preferences({ p, set, updates, backups, today, restore, children
   children?: ReactNode;
 }) {
   function change(patch: Partial<Prefs>) {
-    api.prefs(patch).then(set);
+    void api.prefs(patch).then(set);
   }
   const check = (k: "startup" | "hints" | "morning" | "dock" | "autoUpdate") => (
     <input type="checkbox" checked={k === "startup" ? p.startup : p[k] !== false}

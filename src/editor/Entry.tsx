@@ -50,8 +50,8 @@ export function Entry({
   useLayoutEffect(() => {
     let live = true;
     if (!Full) {
-      if (empty) api.metric("input" + ++inputs, performance.now() - start);
-      load().then((Editor) => {
+      if (empty) void api.metric("input" + ++inputs, performance.now() - start);
+      void load().then((Editor) => {
         if (live) set(() => Editor);
       });
     }

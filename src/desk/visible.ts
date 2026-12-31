@@ -28,7 +28,7 @@ export function useVisible({ day, set, past, editing, v, z }: Desk) {
     const ids = nearby.filter((m) => !m.blocks && !pending.current.has(m.id)).map((m) => m.id);
     if (!ids.length) return;
     ids.forEach((id) => pending.current.add(id));
-    api
+    void api
       .bodies(day.day, ids)
       .then(async (rows) => {
         await sync(rows, day.day === day.today);

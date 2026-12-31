@@ -5,13 +5,13 @@ export function Idle() {
   const [active, set] = useState(false);
   useEffect(() => {
     const p = api.on<boolean>("idle", set);
-    api.isIdle().then(set);
+    void api.isIdle().then(set);
     const stop = (e: PointerEvent) =>
       (e.target as Element).closest(".ringing")?.classList.remove("ringing");
     addEventListener("pointerdown", stop, true);
     return () => {
       removeEventListener("pointerdown", stop, true);
-      p.then((f) => f());
+      void p.then((f) => f());
     };
   }, []);
   useEffect(() => {
@@ -19,7 +19,7 @@ export function Idle() {
     function clear(e: Event) {
       if (e instanceof PointerEvent && !e.movementX && !e.movementY) return;
       set(false);
-      api.awake();
+      void api.awake();
     }
     addEventListener("pointermove", clear);
     addEventListener("keydown", clear);

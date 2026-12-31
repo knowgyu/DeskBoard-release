@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Calendar, type Prefs } from "../ipc";
-import { centered } from "../board/view";
+import { centered } from "./fit";
 import type { Day, Layout, Memo, Point } from "../model";
 import { load } from "./load";
 import { duration, sweep } from "./motion";
@@ -119,7 +119,10 @@ export function useDesk() {
   }
   /** Ctrl+N·"새 메모" 자리: 화면 가운데. 그 자리에 이미 메모가 있으면 비켜서
    *  이어서 쓴 메모가 앞 메모를 통째로 덮지 않게 한다(#11). 더블클릭 자리는 건드리지 않는다. */
-  const middle = () => clear(point(innerWidth / 2 - 120 * z, innerHeight / 2 - 48 * z), 8);
+  const middle = ({ x, y, zoom } = latest.current?.view ?? v) => {
+    // 처음 한 번 걸어 둔 곳에서도 부르므로 그릴 때가 아니라 지금 보는 자리를 쓴다.
+    return clear({ x: (innerWidth / 2 - x) / zoom - 120, y: (innerHeight / 2 - y) / zoom - 48 }, 8);
+  };
   function reveal(d: Day, m: Memo) {
     if (!m.group || !d.groups?.some((g) => g.id === m.group && g.collapsed)) return;
     d.groups = d.groups.map((g) => (g.id === m.group ? { ...g, collapsed: false } : g));
@@ -230,11 +233,11 @@ export function useDesk() {
     if (day) touch(localStorage.getItem("touched:" + day.today) === "1");
   }, [day?.today]);
   useEffect(() => {
-    api.prefs().then(setPrefs);
+    void api.prefs().then(setPrefs);
     // 제자리에 저장할 수 없게 된 글은 원래 메모 옆에 새 메모로 남긴다.
     keeper.onHomeless(async ({ memo, blocks, md }, into) => {
       const was = find(memo.id);
-      const at = was ? { x: was.x + was.w + 24, y: was.y } : middle();
+      const at = was ? { x: was.x + was.w + 24, y: was.y } : middle((latest.current ?? (await api.day())).view); // 켤 때는 판을 그리기 전이다
       let m = into ?? (await api.create(clear(at), "text", md));
       const saved = api.save(m, blocks, md);
       m = into ? await saved : await saved.catch(() => m);
@@ -278,7 +281,7 @@ export function useDesk() {
       if (!m || m.kind !== "text" || m.editLock || m.pinned || m.torn || m.alarm) return;
       if (m.md.replace(/^\s*[-*+] \[[ xX]?\]\s*$/gm, "").trim()) return;
       if (latest.current?.day !== latest.current?.today) return;
-      api.remove([prev]).then(() => drop([prev]));
+      void api.remove([prev]).then(() => drop([prev]));
     }, 400);
     return () => clearTimeout(t);
   }, [editing?.id]);

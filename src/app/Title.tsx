@@ -11,11 +11,11 @@ export function Title({ day, children }: { day: string; children: React.ReactNod
   const max = useRef<HTMLButtonElement>(null),
     drag = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    api.control("state").then(set);
+    void api.control("state").then(set);
     const off = api.on<boolean>("pin_changed", set);
     const update = () => {
-      api.maximized().then(setMaxed);
-      api.regions(
+      void api.maximized().then(setMaxed);
+      void api.regions(
         [max, drag].map((ref) => {
           const r = ref.current!.getBoundingClientRect();
           return [r.left, r.top, r.right, r.bottom].map((x) =>
@@ -30,7 +30,7 @@ export function Title({ day, children }: { day: string; children: React.ReactNod
     window.addEventListener("resize", update);
     return () => {
       observer.disconnect();
-      off.then((f) => f());
+      void off.then((f) => f());
       window.removeEventListener("resize", update);
     };
   }, []);
@@ -41,7 +41,7 @@ export function Title({ day, children }: { day: string; children: React.ReactNod
         className="title"
         onDoubleClick={() => api.control("max")}
         onMouseDown={(e) => {
-          if (e.button === 0 && e.detail === 1) api.control("move");
+          if (e.button === 0 && e.detail === 1) void api.control("move");
         }}
       >
         <img src={icon} width={24} />
@@ -70,7 +70,7 @@ export function Title({ day, children }: { day: string; children: React.ReactNod
         ref={max}
         onClick={() => {
           clearTimeout(hover.current);
-          api.control("max");
+          void api.control("max");
         }}
         onPointerEnter={(e) => {
           // Q48: WebView2 takes the hit test, so Windows never sees HTMAXBUTTON on hover.

@@ -191,7 +191,7 @@ pub(super) fn cli(kind: &str, model: &str, schema: &V, prompt: &str, work: &Path
             .filter_map(|l| serde_json::from_str::<V>(l).ok())
             .filter(|e| e["type"] == "item.completed" && e["item"]["type"] == "agent_message")
             .filter_map(|e| e["item"]["text"].as_str().and_then(json_in))
-            .last(),
+            .next_back(),
         "claude" => serde_json::from_str::<V>(&out).ok().and_then(|v| {
             if v["is_error"] == true {
                 return None;

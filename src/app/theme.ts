@@ -5,7 +5,7 @@ function update() {
   const theme = mode === "system" ? (system.matches ? "dark" : "light") : mode;
   document.documentElement.dataset.theme = theme;
   if (location.pathname === "/" || location.pathname.endsWith("/index.html"))
-    api.tray(theme);
+    void api.tray(theme);
 }
 function apply(p: Prefs) {
   mode = p.theme;
@@ -13,5 +13,5 @@ function apply(p: Prefs) {
 }
 system.onchange = update;
 document.documentElement.dataset.theme = system.matches ? "dark" : "light";
-api.prefs().then(apply);
-api.on<Prefs>("preferences", apply);
+void api.prefs().then(apply);
+void api.on<Prefs>("preferences", apply);

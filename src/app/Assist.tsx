@@ -35,12 +35,12 @@ export function useAi(today?: string) {
   const refresh = () => api.suggestions().then(setTidy, () => setTidy(null));
   useEffect(() => {
     open(0);
-    api.ai().then(setCfg);
-    refresh();
+    void api.ai().then(setCfg);
+    void refresh();
     const offs = [
       api.on("ai_changed", () => {
-        api.ai().then(setCfg);
-        refresh();
+        void api.ai().then(setCfg);
+        void refresh();
       }),
       api.on("suggestions", refresh),
     ];
@@ -356,7 +356,7 @@ function BlockWords() {
   const [note, say] = useState("");
   const flush = useFlush();
   useEffect(() => {
-    api.prefs().then((p) => {
+    void api.prefs().then((p) => {
       const saved = (p.aiBlock ?? []).join("\n");
       put({ saved, text: saved, lost: p.aiBlockLost });
     });
@@ -506,7 +506,7 @@ export function AiPrefs() {
   const [detail, setDetail] = useState<AiConfig["detail"]>();
   const flush = useFlush();
   useEffect(() => {
-    api.ai().then((c) => put({ cfg: c, draft: c }));
+    void api.ai().then((c) => put({ cfg: c, draft: c }));
   }, []);
   // 주소·모델·예약 시각·키는 칸을 떠날 때 저장한다. 패널을 바로 닫아도 여기서 저장한다.
   const box = useRef<HTMLDetailsElement>(null);

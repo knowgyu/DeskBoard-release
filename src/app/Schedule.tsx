@@ -102,7 +102,7 @@ export function Schedule({
   function save(rows: Slot[]) {
     set(rows);
     const n = ++edits.current;
-    api.slots(d, rows).then(() => {
+    void api.slots(d, rows).then(() => {
       if (missed.current && n === edits.current) {
         missed.current = false;
         slotsChanged();
@@ -140,12 +140,12 @@ export function Schedule({
         else set(v);
       });
     };
-    load();
+    void load();
     const off = api.on("slots_changed", load);
     const stop = onSlotsChanged(load);
     return () => {
       active = false;
-      off.then((f) => f());
+      void off.then((f) => f());
       stop();
     };
   }, [d]);
@@ -156,7 +156,7 @@ export function Schedule({
     };
     addEventListener("resize", resize);
     return () => {
-      p.then((f) => f());
+      void p.then((f) => f());
       removeEventListener("resize", resize);
     };
   }, []);

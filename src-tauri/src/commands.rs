@@ -97,7 +97,7 @@ pub fn snap_layout(window: Win) {
     use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::GetForegroundWindow};
     let Ok(h) = window.hwnd() else { return };
     unsafe {
-        if GetForegroundWindow() != h.0 as _
+        if !std::ptr::eq(GetForegroundWindow(), h.0)
             || GetAsyncKeyState(VK_LBUTTON as i32) < 0
             || GetAsyncKeyState(VK_RBUTTON as i32) < 0
             || GetAsyncKeyState(VK_LWIN as i32) < 0

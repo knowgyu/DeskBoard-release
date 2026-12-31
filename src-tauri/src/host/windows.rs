@@ -355,6 +355,7 @@ fn move_note(
             && (48..size.height as i32).contains(&(py - b.y));
     let mut m = db.lock().map_err(|_| ERR)?.item(id)?.clone();
     let fold = (m["torn"]["collapsed"] == true) ^ (op == "fold");
+    let was = win.inner_size().map_err(|_| ERR)?;
     if dock {
         m["torn"] = Value::Null;
         m["pinned"] = json!(false);
@@ -396,11 +397,23 @@ fn move_note(
             .ok_or(ERR)?;
         let current = &mut store.board["memos"][index];
         super::store::editable(current)?;
+        let before = current.clone();
         for field in ["x", "y", "torn", "pinned"] {
             current[field] = m[field].clone();
         }
         m = current.clone();
-        store.commit()?;
+        if let Err(e) = store.commit() {
+            // 저장하지 못했으면 메모도 창도 하기 전으로 되돌린다. 그냥 두면 창은 떠 있는데 메모는 판에 있는 것이 된다.
+            let fresh = before["torn"].is_null();
+            store.board["memos"][index] = before;
+            drop(store);
+            if fresh {
+                let _ = win.destroy();
+            } else if op == "fold" {
+                let _ = win.set_size(was);
+            }
+            return Err(e);
+        }
         store.memo(&m)?
     };
     let _ = app.emit("memo_changed", &full);

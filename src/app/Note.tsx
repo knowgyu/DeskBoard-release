@@ -1,3 +1,4 @@
+import { Failure } from "./Failure";
 import { Idle } from "./Idle";
 import { Safe } from "./Safe";
 import { createRoot } from "react-dom/client";
@@ -34,7 +35,7 @@ function Note() {
     };
   }, [editing]);
   useEffect(() => {
-    api.note().then(set);
+    void api.note().then(set);
     // 제자리에 저장할 수 없게 된 글은 판에 새 메모로 남긴다. 판은 memo_changed를 듣고 그린다.
     keeper.onHomeless(async ({ memo: m, blocks, md }, into) => {
       const to = into ?? (await api.create({ x: m.x + m.w + 24, y: m.y }, "text", md));
@@ -58,9 +59,9 @@ function Note() {
       await keeper.settle().finally(api.left);
     });
     return () => {
-      l.then((off) => off());
-      p.then((off) => off());
-      a.then((f) => f());
+      void l.then((off) => off());
+      void p.then((off) => off());
+      void a.then((f) => f());
     };
   }, []);
   useEffect(() => {
@@ -72,7 +73,7 @@ function Note() {
         if (!memo || memo.editLock || memo.torn?.collapsed || innerHeight < 64) return;
         const w = Math.round(innerWidth),
           h = Math.round(innerHeight);
-        if (w !== memo.w || h !== memo.h) api.layout([{ id: memo.id, w, h }]);
+        if (w !== memo.w || h !== memo.h) void api.layout([{ id: memo.id, w, h }]);
       }, 400);
     };
     addEventListener("resize", keep);
@@ -94,11 +95,11 @@ function Note() {
     el.onpointermove = (p) => {
       if (!moved && Math.hypot(p.clientX - x, p.clientY - y) < 4) return;
       moved = true;
-      api.drag(m.id, "move", p.clientX, p.clientY, x, y);
+      void api.drag(m.id, "move", p.clientX, p.clientY, x, y);
     };
     el.onpointerup = (p) => {
       el.onpointermove = null;
-      if (moved) api.drag(m.id, "release", p.clientX, p.clientY, x, y);
+      if (moved) void api.drag(m.id, "release", p.clientX, p.clientY, x, y);
     };
     el.onlostpointercapture = () => {
       el.onpointermove = null;
@@ -130,7 +131,7 @@ function Note() {
         </button>
         <button title={m.editLock ? "편집하려면 잠금을 풀어 주세요" : "편집 잠금"}
           aria-label="편집 잠금" aria-pressed={!!m.editLock}
-          onClick={() => { edit(undefined); api.layout([{ id: m.id, editLock: !m.editLock }]); }}>
+          onClick={() => { edit(undefined); void api.layout([{ id: m.id, editLock: !m.editLock }]); }}>
           {m.editLock ? <Lock size={14} /> : <LockOpen size={14} />}
         </button>
         <button disabled={m.editLock} aria-label="접기" title="접기" onClick={() => api.drag(m.id, "fold")}>
@@ -170,11 +171,12 @@ createRoot(document.querySelector("#root")!).render(
     <Safe>
       <Note />
     </Safe>
+    <Failure />
     <Idle />
   </>,
 );
 new PerformanceObserver((list) => {
   for (const e of list.getEntries())
     if (e.name === "first-contentful-paint")
-      api.metric("paint", performance.timeOrigin + e.startTime);
+      void api.metric("paint", performance.timeOrigin + e.startTime);
 }).observe({ type: "paint", buffered: true });

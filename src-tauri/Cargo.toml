@@ -1,24 +1,24 @@
 [package]
 name = "deskboard"
-version = "1.7.19"
+version = "1.7.20"
 edition = "2021"
 
 [build-dependencies]
-tauri-codegen = "=2.5.2"
-tauri-build = { version = "=2.5.3", features = [] }
+tauri-codegen = "=2.8.1"
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
 winreg = "=0.56.0"
 rfd = { version="=0.15.4", default-features=false }
-windows = {version="=0.61.3",features= ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "ApplicationModel", "Management_Deployment"] }
+windows = {version="=0.62.2",features= ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "ApplicationModel", "Management_Deployment"] }
 zip = { version = "=2.4.2", default-features = false, features= ["deflate"] }
 rusqlite = {version="=0.32.1", features= ["bundled"] }
 tauri-plugin-drag = "=2.1.0"
-tauri = { version = "=2.9.5", features = ["tray-icon", "image-png"] }
-tauri-runtime = "=2.9.2"
-tauri-macros = "=2.5.2"
-webview2-com = "=0.38.2"
-tauri-plugin-single-instance = "=2.3.4"
+tauri = { version = "=2.13.1", features = ["tray-icon", "image-png"] }
+tauri-runtime = "=2.13.1"
+tauri-macros = "=2.8.1"
+webview2-com = "=0.39.1"
+tauri-plugin-single-instance = "=2.5.5"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
 chrono = "=0.4.42"
@@ -33,3 +33,12 @@ windows-sys = { version = "=0.61.2", features = ["Win32_UI_Shell", "Win32_UI_Acc
 custom-protocol = ["tauri/custom-protocol"]
 # 앱 안 시험(tests/verify.rs)만 쓴다. 배포 빌드에는 들어가지 않는다.
 qa = ["dep:base64"]
+
+# npm run check의 clippy는 경고를 모두 실패로 본다. 읽기 나빠지는 제안만 끈다.
+[lints.clippy]
+nonminimal_bool = "allow"
+collapsible_match = "allow"
+items_after_test_module = "allow"
+assertions_on_constants = "allow"
+type_complexity = "allow"
+unit_arg = "allow"

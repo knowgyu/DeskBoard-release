@@ -1,4 +1,4 @@
-import { fit } from "../board/view";
+import { fit } from "./fit";
 import { colors } from "../model";
 import { copy, typing } from "./clipboard";
 import { LOCKED, type Desk } from "./desk";

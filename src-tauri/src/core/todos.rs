@@ -89,7 +89,7 @@ pub fn stale(state: &V, today: &str, dates: &[String], open: &[String], min: usi
             (n >= min).then(|| (id.clone(), n))
         })
         .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|b| std::cmp::Reverse(b.1));
     out
 }
 

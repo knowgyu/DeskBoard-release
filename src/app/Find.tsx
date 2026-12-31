@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, Sparkles, X } from "lucide-react";
-import { centered } from "../board/view";
+import { centered } from "../desk/fit";
 import type { Desk } from "../desk/desk";
 import { api, type Answer, type Hit } from "../ipc";
 

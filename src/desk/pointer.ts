@@ -193,11 +193,11 @@ export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
             return;
           }
           preview = out = true;
-          tear("preview", p);
+          void tear("preview", p);
           return;
         }
         if (out) {
-          api.drag(m.id, "hide");
+          void api.drag(m.id, "hide");
           out = false;
         }
         if (edge) resize(dx, dy, p.altKey);
@@ -205,7 +205,7 @@ export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
       },
       cancel() {
         settle();
-        if (preview) api.drag(m.id, "cancel");
+        if (preview) void api.drag(m.id, "cancel");
       },
       async end(p) {
         if (!moved) {
@@ -214,10 +214,10 @@ export function usePointer(desk: Desk, memos: Memos, visible: Memo[]) {
           return;
         }
         if (!edge && !frame && dropTime(p.clientX, p.clientY, m)) {
-          if (preview) api.drag(m.id, "cancel");
+          if (preview) void api.drag(m.id, "cancel");
           return settle();
         }
-        if (preview) tear(out ? "out" : "cancel", p);
+        if (preview) void tear(out ? "out" : "cancel", p);
         if (out || !changes.length) return settle();
         try {
           await memos.move(changes, active.map(({ a: { id, x, y, w, h } }) => ({ id, x, y, w, h })));

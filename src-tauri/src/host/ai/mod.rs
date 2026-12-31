@@ -2,7 +2,7 @@
 //! - `api`: OpenAI-compatible Responses API, Chat Completions on 404/405/501. WinHTTP, so the
 //!   Windows proxy settings and certificate store apply.
 //! - `codex` / `claude` / `gemini`: the official CLIs, already signed in. We never read their tokens.
-//! Logs: none with prompt or memo text. Keys live only in Windows Credential Manager (FR-58).
+//!   Logs: none with prompt or memo text. Keys live only in Windows Credential Manager (FR-58).
 //!
 //! config 설정 · cred 키 · api 서버 · cli 공식 CLI · fail 실패한 까닭 — 여기까지가 "부르는 법"이고,
 //! connect 연결 화면 · tidy 정리 · split 나누기 · question 묻기 — 이쪽이 "무엇을 묻나"다. 둘은 `ask`에서만 만난다.
